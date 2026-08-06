@@ -1,11 +1,10 @@
 """Bazowa klasa encji Sterboxa — DeviceInfo, unique_id oparty o circuit+query."""
 from __future__ import annotations
-import json
-import os
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from .const import DOMAIN
+from .const import DOMAIN, VAR_ICON
 from .coordinator import SterboxCoordinator
+from .util import get_manifest_version
 
 
 def build_device_info(entry_id: str, instance_name: str, host: str) -> DeviceInfo:
@@ -14,7 +13,7 @@ def build_device_info(entry_id: str, instance_name: str, host: str) -> DeviceInf
         name=instance_name,
         manufacturer="ENIGMA",
         model="Sterbox HA API Integration",
-        sw_version=_get_manifest_version(),
+        sw_version=get_manifest_version(),
         configuration_url=f"http://{host}",
     )
 
@@ -30,16 +29,6 @@ def build_unique_id(entry_id: str, circuit: str, query: str) -> str:
     """
     query_slug = query.lower().replace(" ", "_")
     return f"sterbox_{entry_id}_{circuit}_{query_slug}"
-
-
-def _get_manifest_version() -> str:
-    """Czyta wersję z manifest.json."""
-    try:
-        path = os.path.join(os.path.dirname(__file__), "manifest.json")
-        with open(path) as f:
-            return json.load(f).get("version", "unknown")
-    except Exception:
-        return "unknown"
 
 
 class SterboxEntity(CoordinatorEntity[SterboxCoordinator]):
@@ -69,3 +58,8 @@ class SterboxEntity(CoordinatorEntity[SterboxCoordinator]):
         # Nazwa encji — tylko fragment po nazwie urządzenia
         self._attr_name       = self._var_name
         self._attr_device_info = build_device_info(entry_id, instance_name, host)
+
+        # Ikona MDI — opcjonalna, wspólna dla wszystkich typów encji zapisu
+        icon = var_config.get(VAR_ICON, "")
+        if icon:
+            self._attr_icon = icon

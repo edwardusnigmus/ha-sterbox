@@ -25,9 +25,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 class SterboxButton(SterboxEntity, ButtonEntity):
     def __init__(self, coordinator, var, instance_name, host, entry_id):
         super().__init__(coordinator, var, instance_name, host, entry_id)
-        icon = var.get(VAR_ICON, "")
-        if icon:
-            self._attr_icon = icon
         self._query        = var[VAR_QUERY]
         self._button_value = var.get(VAR_BUTTON_VALUE, 1)
 

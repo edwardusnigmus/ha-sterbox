@@ -59,9 +59,6 @@ class SterboxSwitch(SterboxEntity, SwitchEntity):
 
     def __init__(self, coordinator, var, instance_name, host, entry_id):
         super().__init__(coordinator, var, instance_name, host, entry_id)
-        icon = var.get(VAR_ICON, "")
-        if icon:
-            self._attr_icon = icon
         self._query  = var[VAR_QUERY]
         self._is_on  = False
 
@@ -98,9 +95,6 @@ class SterboxSwitchFeedback(SterboxEntity, SwitchEntity):
 
     def __init__(self, coordinator, var, instance_name, host, entry_id):
         super().__init__(coordinator, var, instance_name, host, entry_id)
-        icon = var.get(VAR_ICON, "")
-        if icon:
-            self._attr_icon = icon
         self._query           = var[VAR_QUERY]
         self._feedback_query  = var.get(VAR_FEEDBACK_QUERY, "")
         self._feedback_timeout = float(var.get(VAR_FEEDBACK_TIMEOUT, 5))

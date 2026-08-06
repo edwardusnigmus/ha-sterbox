@@ -3,26 +3,15 @@ from __future__ import annotations
 import logging
 import os
 
+from homeassistant.components import panel_custom
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
-import homeassistant.helpers.config_validation as cv
-import voluptuous as vol
-from homeassistant.components import panel_custom
-from homeassistant.components.http import StaticPathConfig
 
-import json as _json
 from .const import CONF_HOST, CONF_NAME, CONF_VARS, DOMAIN, PLATFORMS
-
-def _get_version() -> str:
-    """Pobierz wersję z manifest.json — używana jako cache-buster dla JS."""
-    try:
-        manifest = os.path.join(os.path.dirname(__file__), "manifest.json")
-        with open(manifest) as f:
-            return _json.load(f).get("version", "0")
-    except Exception:
-        return "0"
 from .coordinator import SterboxCoordinator
+from .util import get_manifest_version
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,7 +47,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         frontend_url_path=DOMAIN,
         sidebar_title="Sterbox",
         sidebar_icon="mdi:chip",
-        module_url=f"{PANEL_URL}/{PANEL_FILE}?v={_get_version()}",
+        module_url=f"{PANEL_URL}/{PANEL_FILE}?v={get_manifest_version()}",
         embed_iframe=False,
         require_admin=False,
     )

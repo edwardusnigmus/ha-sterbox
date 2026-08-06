@@ -1,4 +1,4 @@
-"""Config Flow — tylko dane urządzenia. Zmiennymi zarządza karta Lovelace."""
+"""Config Flow — dane urządzenia. Zmiennymi zarządza panel boczny Sterbox."""
 from __future__ import annotations
 import logging
 from typing import Any
@@ -16,7 +16,8 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def _device_schema(defaults: dict = {}) -> vol.Schema:
+def _device_schema(defaults: dict | None = None) -> vol.Schema:
+    defaults = defaults or {}
     return vol.Schema({
         vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "Sterbox")): str,
         vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, "")): str,
@@ -37,7 +38,7 @@ def _device_schema(defaults: dict = {}) -> vol.Schema:
 
 
 class SterboxConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Prosty flow — tylko dane urządzenia. Zmienne dodaje się przez kartę Lovelace."""
+    """Prosty flow — tylko dane urządzenia. Zmienne dodaje się przez panel boczny."""
 
     VERSION = 1
 
@@ -46,6 +47,11 @@ class SterboxConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
+            # Jeden wpis na host — blokuje przypadkowe dodanie tego samego
+            # Sterboxa dwa razy jako osobne integracje.
+            await self.async_set_unique_id(user_input[CONF_HOST])
+            self._abort_if_unique_id_configured()
+
             return self.async_create_entry(
                 title=user_input[CONF_NAME],
                 data={
@@ -56,7 +62,7 @@ class SterboxConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_INTERVAL_MEDIUM: user_input.get(CONF_INTERVAL_MEDIUM, DEFAULT_INTERVAL_MEDIUM),
                     CONF_INTERVAL_LOW:    user_input.get(CONF_INTERVAL_LOW, DEFAULT_INTERVAL_LOW),
                     CONF_REST_DELAY:      user_input.get(CONF_REST_DELAY, DEFAULT_REST_DELAY),
-                    CONF_VARS: [],  # pusta lista — zmienne dodaje karta
+                    CONF_VARS: [],  # pusta lista — zmienne dodaje panel
                 },
             )
         return self.async_show_form(

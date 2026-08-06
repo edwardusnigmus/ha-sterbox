@@ -168,6 +168,63 @@ class SterboxPanel extends HTMLElement {
     this._initialized = false;
     this._testResult  = null;
     this._editGroupIdx = -1;  // -1=nie edytujemy, >=0=edytujemy grupę
+
+    // Dymki pomocy — delegacja na shadowRoot, przetrwa każdy _render()
+    // (który nadpisuje innerHTML). Pozycja liczona dynamicznie żeby
+    // dymek nigdy nie wychodził poza widoczny obszar panelu/ekranu.
+    this.shadowRoot.addEventListener("mouseover", (e) => {
+      const t = e.target.closest?.(".tip");
+      if (t) this._showTooltip(t);
+    });
+    this.shadowRoot.addEventListener("mouseout", (e) => {
+      const t = e.target.closest?.(".tip");
+      if (t) this._hideTooltip();
+    });
+  }
+
+  _showTooltip(el) {
+    let popup = this.shadowRoot.getElementById("tip-popup");
+    if (!popup) {
+      popup = document.createElement("div");
+      popup.id = "tip-popup";
+      popup.className = "tip-popup";
+      this.shadowRoot.appendChild(popup);
+    }
+    popup.textContent = el.dataset.tip || "";
+    popup.style.display = "block";
+    popup.style.left = "-9999px"; // zmierz poza ekranem zanim ustawimy finalną pozycję
+
+    const margin = 10;
+    const rect   = el.getBoundingClientRect();
+    const pRect  = popup.getBoundingClientRect();
+
+    // Domyślnie po prawej stronie ikonki
+    let left = rect.right + margin;
+    let top  = rect.top + rect.height / 2 - pRect.height / 2;
+
+    // Nie mieści się po prawej — pokaż po lewej
+    if (left + pRect.width > window.innerWidth - margin) {
+      left = rect.left - pRect.width - margin;
+    }
+    // Nadal nie mieści się (bardzo wąski ekran) — przyklej do krawędzi
+    if (left < margin) left = margin;
+    if (left + pRect.width > window.innerWidth - margin) {
+      left = window.innerWidth - pRect.width - margin;
+    }
+
+    // Pionowo — nie wychodź poza górę/dół ekranu
+    if (top < margin) top = margin;
+    if (top + pRect.height > window.innerHeight - margin) {
+      top = window.innerHeight - pRect.height - margin;
+    }
+
+    popup.style.left = `${left}px`;
+    popup.style.top  = `${top}px`;
+  }
+
+  _hideTooltip() {
+    const popup = this.shadowRoot.getElementById("tip-popup");
+    if (popup) popup.style.display = "none";
   }
 
   set hass(hass) {
@@ -578,10 +635,7 @@ tr:hover .acts{opacity:1}
 /* Tooltip */
 .tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:var(--secondary-text-color);color:var(--primary-background-color);font-size:10px;font-weight:700;cursor:help;margin-left:5px;flex-shrink:0;position:relative;opacity:.7}
 .tip:hover{opacity:1}
-.tip::after{content:attr(data-tip);position:absolute;left:20px;top:50%;transform:translateY(-50%);background:rgba(30,30,30,.95);color:#e0e0e0;padding:5px 9px;border-radius:6px;font-size:11px;font-weight:400;white-space:pre-wrap;min-width:180px;max-width:260px;z-index:999;pointer-events:none;opacity:0;transition:opacity .15s;line-height:1.5;text-transform:none;letter-spacing:0}
-.tip.tl::after{left:auto;right:20px}
-.fp .tip::after{left:auto;right:20px;transform:translateY(-50%)}
-.tip:hover::after{opacity:1}
+.tip-popup{position:fixed;z-index:9999;background:rgba(25,25,25,.97);color:#e8e8e8;padding:7px 11px;border-radius:7px;font-size:11.5px;font-weight:400;white-space:pre-wrap;max-width:260px;line-height:1.5;text-transform:none;letter-spacing:0;pointer-events:none;display:none;box-shadow:0 6px 18px rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.08)}
 /* Stopka */
 .footer{padding:10px 12px;border-top:1px solid var(--divider-color);margin-top:auto;text-align:center}
 .footer-logo{display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:4px}

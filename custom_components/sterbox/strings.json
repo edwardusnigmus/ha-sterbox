@@ -4,26 +4,35 @@
     "step": {
       "user": {
         "title": "Dodaj Sterbox",
-        "description": "Zmiennymi zarządzasz przez kartę Sterbox Variables po dodaniu integracji.",
+        "description": "Zmiennymi zarządzasz przez panel boczny Sterbox po dodaniu integracji.",
         "data": {
           "name": "Nazwa (np. Dom, Garaż)",
           "host": "Adres IP (np. 10.1.0.181)",
-          "password": "Hasło autoryzacji",
-          "interval": "Interwał odczytu w sekundach (1–60)"
+          "password": "Hasło autoryzacji (opcjonalne — zostaw puste jeśli Sterbox go nie wymaga)",
+          "interval_high": "Interwał wysoki (s)",
+          "interval_medium": "Interwał średni (s)",
+          "interval_low": "Interwał niski (s)",
+          "rest_delay": "Przerwa między paczkami (s)"
         }
       }
+    },
+    "abort": {
+      "already_configured": "Ten Sterbox (adres IP) jest już skonfigurowany."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Edytuj urządzenie",
-        "description": "Zmiennymi zarządzasz przez kartę Sterbox Variables.",
+        "description": "Zmiennymi zarządzasz przez panel boczny Sterbox.",
         "data": {
           "name": "Nazwa",
           "host": "Adres IP",
-          "password": "Hasło",
-          "interval": "Interwał (sekundy)"
+          "password": "Hasło autoryzacji (opcjonalne)",
+          "interval_high": "Interwał wysoki (s)",
+          "interval_medium": "Interwał średni (s)",
+          "interval_low": "Interwał niski (s)",
+          "rest_delay": "Przerwa między paczkami (s)"
         }
       }
     }

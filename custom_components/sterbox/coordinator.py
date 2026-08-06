@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 import aiohttp
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     CIRCUIT_GCD, CONF_FAILURE_THRESHOLD, CONF_HOST, CONF_INTERVAL_HIGH, CONF_INTERVAL_LOW,
@@ -90,7 +91,6 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.host     = config[CONF_HOST]
         self.password = config[CONF_PASSWORD]
         self._timeout = aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
-        self._session: aiohttp.ClientSession | None = None
         self._authenticated = False
         self._auth_lock = asyncio.Lock()
         self._error_counters: dict[str, int] = {}
@@ -161,16 +161,13 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ── Sesja ────────────────────────────────────────────────────────────────
 
     async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=self._timeout)
-            self._authenticated = False
-        return self._session
+        """Współdzielona sesja HA — NIE zamykać jej ręcznie (używana przez cały HA)."""
+        return async_get_clientsession(self.hass)
 
     async def async_shutdown(self) -> None:
         if self._reauth_task and not self._reauth_task.done():
             self._reauth_task.cancel()
-        if self._session and not self._session.closed:
-            await self._session.close()
+        # Sesja jest współdzielona przez cały HA — NIE zamykamy jej tutaj.
 
     def start_reauth_task(self) -> None:
         """Uruchom proaktywny re-auth jeśli włączony."""
@@ -188,22 +185,33 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         Co reauth_interval minut odświeża sesję zanim Sterbox ją zerwie.
         Pomija autoryzację jeśli hasło nie jest ustawione.
+
+        WAŻNE: robi pojedynczą próbę BEZ _auth_lock i BEZ retry.
+        _ensure_authenticated() (retry x5, do 60s trzymania locka) blokowałby
+        główny cykl odczytu czekający na ten sam lock — powodując
+        "Timeout fetching data" i chwilowe unavailable encji.
         """
         while True:
             await asyncio.sleep(self._reauth_interval * 60)
             if not self.password:
                 continue  # brak hasła = brak potrzeby re-auth
             _LOGGER.debug("[%s] Proactive re-auth", self.host)
-            self._authenticated    = False
             self._last_auth_reason = "proactive"
-            await self._ensure_authenticated()
+            if not await self._authenticate():
+                _LOGGER.warning(
+                    "[%s] Proactive re-auth failed — will retry on next read", self.host
+                )
+                self._authenticated = False
+                # UWAGA: celowo NIE wołamy tu _ensure_authenticated() — wchodziłoby
+                # w _auth_lock z retry x5 (do 60s) i blokowało główny cykl odczytu.
+                # Kolejny odczyt sam wykona pełny retry przy najbliższej próbie.
 
     # ── Autentykacja ─────────────────────────────────────────────────────────
 
     async def _authenticate(self) -> bool:
         try:
             session = await self._get_session()
-            async with session.get(self.auth_url) as resp:
+            async with session.get(self.auth_url, timeout=self._timeout) as resp:
                 if resp.status == 200:
                     _LOGGER.debug("[%s] Auth OK", self.host)
                     self._authenticated  = True
@@ -212,7 +220,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     return True
                 _LOGGER.warning("[%s] Auth HTTP %s", self.host, resp.status)
                 return False
-        except aiohttp.ClientError as e:
+        except (aiohttp.ClientError, TimeoutError) as e:
             _LOGGER.warning("[%s] Auth error: %s", self.host, e)
             return False
 
@@ -281,7 +289,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         url = self.base_url + self._build_read_query(batch)
         try:
             session = await self._get_session()
-            async with session.get(url) as resp:
+            async with session.get(url, timeout=self._timeout) as resp:
                 if resp.status != 200:
                     _LOGGER.warning("[%s] Read HTTP %s", self.host, resp.status)
                     if retry and await self._handle_auth_error():
@@ -293,12 +301,10 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if await self._handle_auth_error():
                         return await self._fetch_batch(batch, retry=False)
                 return result
-        except aiohttp.ClientError as e:
+        except (aiohttp.ClientError, TimeoutError) as e:
             _LOGGER.warning("[%s] Read error: %s", self.host, e)
+            # Sesja jest współdzielona — nie zamykamy, tylko resetujemy autoryzację
             self._authenticated = False
-            if self._session and not self._session.closed:
-                await self._session.close()
-            self._session = None
             self._last_auth_reason = "connection_error"
             if retry:
                 await asyncio.sleep(DEFAULT_CONNECTION_RETRY_DELAY)
@@ -390,7 +396,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         url = f"{self.base_url}@{circuit}?{query}={formatted}&"
         try:
             session = await self._get_session()
-            async with session.get(url) as resp:
+            async with session.get(url, timeout=self._timeout) as resp:
                 if resp.status != 200:
                     return False
                 text = (await resp.text()).strip()
@@ -402,7 +408,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             circuit, query, value, retry=False
                         )
                 return False
-        except aiohttp.ClientError as e:
+        except (aiohttp.ClientError, TimeoutError) as e:
             _LOGGER.warning("[%s] Write error: %s", self.host, e)
             self._authenticated = False
             return False
@@ -422,12 +428,12 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         t0 = time.monotonic()
         try:
             session = await self._get_session()
-            async with session.get(self.base_url) as resp:
+            async with session.get(self.base_url, timeout=self._timeout) as resp:
                 result["response_ms"] = round((time.monotonic() - t0) * 1000)
                 if resp.status != 200:
                     result["error"] = f"HTTP {resp.status}"
                     return result
-        except aiohttp.ClientError as e:
+        except (aiohttp.ClientError, TimeoutError) as e:
             result["error"] = str(e)
             return result
 

@@ -5,7 +5,6 @@ DOMAIN = "sterbox"
 CONF_NAME     = "name"
 CONF_HOST     = "host"
 CONF_PASSWORD = "password"
-CONF_INTERVAL   = "interval"
 CONF_REST_DELAY    = "rest_delay"    # pauza między paczkami (sekundy)
 CONF_REAUTH_INTERVAL = "reauth_interval"  # proaktywny re-auth (minuty, 0=wyłączone)
 DEFAULT_REAUTH_INTERVAL = 45  # 45 minut domyślnie
@@ -24,7 +23,7 @@ VAR_MAX          = "max"
 VAR_STEP         = "step"
 VAR_NUMBER_MODE  = "number_mode"  # "slider" lub "box"
 VAR_ENTITY_ID    = "entity_id_suffix"
-VAR_ICON         = "icon"  # opcjonalna ikona MDI np. mdi:lightbulb  # opcjonalny suffix entity_id
+VAR_ICON         = "icon"  # opcjonalna ikona MDI np. mdi:lightbulb
 VAR_PRECISION    = "precision"  # suggested_display_precision dla sensor
 VAR_BUTTON_VALUE = "button_value"
 VAR_DEVICE_CLASS = "device_class"
@@ -59,7 +58,6 @@ ENTITY_SWITCH        = "switch"
 ENTITY_BUTTON        = "button"
 ENTITY_NUMBER        = "number"
 ENTITY_COVER         = "cover"
-ENTITY_SWITCH_FB     = "switch_fb"  # switch z potwierdzeniem stanu
 
 PLATFORMS = [
     ENTITY_SENSOR,
@@ -71,7 +69,6 @@ PLATFORMS = [
 ]
 
 MAX_VARS_PER_REQUEST = 35
-DEFAULT_INTERVAL     = 1
 DEFAULT_REST_DELAY   = 0.1  # 100ms domyślnie
 DEFAULT_TIMEOUT      = 10  # zwiększony z 5s dla stabilności
 DEFAULT_AUTH_RETRY_DELAY       = 2

@@ -43,3 +43,9 @@ class SterboxBinarySensor(SterboxEntity, BinarySensorEntity):
         return (self.coordinator.last_update_success
                 and self.coordinator.data is not None
                 and self._var_name in self.coordinator.data)
+
+    @property
+    def available(self):
+        return (self.coordinator.last_update_success
+                and self.coordinator.data is not None
+                and self._var_name in self.coordinator.data)

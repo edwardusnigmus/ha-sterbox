@@ -2,6 +2,13 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
+
+## Co nowego w 1.0.5
+
+- Współdzielona sesja HTTP z Home Assistant (zamiast własnej) — mniej ryzyka wycieków połączeń
+- Blokada dodania tego samego Sterboxa dwa razy (unique_id po adresie IP)
+- Uporządkowany kod: usunięte duplikaty, scalone funkcje wersjonowania
+- Zaktualizowany opis konfiguracji (strings.json)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2024.1.0+-blue.svg)](https://www.home-assistant.io)
 
 Natywna integracja sterownika PLC **Sterbox** dla Home Assistant.
