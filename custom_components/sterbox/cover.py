@@ -30,8 +30,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 
-# Polecenia zapisu wysyłane do Sterboxa pojedynczo
-PARALLEL_UPDATES = 1
+# Kolejność i pojedyncze wysyłanie zapewnia kolejka poleceń (write_queue.py)
+PARALLEL_UPDATES = 0
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -170,14 +170,16 @@ class SterboxCover(CoordinatorEntity[SterboxCoordinator], CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         if not self._up:
             return
-        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._up, self._val_up)
+        if not await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._up, self._val_up):
+            return  # zastąpione przez STOP lub nowszy ruch
         self._moving = "opening"
         self.async_write_ha_state()
 
     async def async_close_cover(self, **kwargs: Any) -> None:
         if not self._down:
             return
-        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._down, self._val_down)
+        if not await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._down, self._val_down):
+            return  # zastąpione przez STOP lub nowszy ruch
         self._moving = "closing"
         self.async_write_ha_state()
 

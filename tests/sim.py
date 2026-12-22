@@ -12,6 +12,9 @@ class Sim:
         self.logged_in = False
         self.mode = "ok"
         self.write_mode = "ok"  # "drop": wykonuje i zrywa, "hang": wykonuje i milczy, "er", "html"
+        self.write_delay = 0.0
+        self.login_delay = 0.0
+        self.active_writes = self.max_active_writes = 0
         self.port = 0
         self.log: list[tuple[str, str]] = []
         self.writes: list[tuple[str, str]] = []
@@ -69,6 +72,7 @@ class Sim:
         if self.mode == "reset":
             return None
         if kind == "login":
+            await asyncio.sleep(self.login_delay)
             self.logged_in = unquote(path.split("q0=")[1]) == self.password
             return b"ok" if self.logged_in else b""
         if kind == "root":
@@ -80,12 +84,14 @@ class Sim:
                 return b"er"
             query, value = path.split("?", 1)[1].rstrip("&").split("=")
             self.writes.append((unquote(query), value))
+            self.active_writes += 1
+            self.max_active_writes = max(self.max_active_writes, self.active_writes)
+            try:
+                await asyncio.sleep(3600 if self.write_mode == "hang" else self.write_delay)
+            finally:
+                self.active_writes -= 1
             if self.write_mode == "drop":
                 return None
-            if self.write_mode == "hang":
-                await asyncio.sleep(3600)
-            if self.write_mode == "html":
-                return b"<html>serwer</html>"
-            return b"ok"
+            return b"<html>serwer</html>" if self.write_mode == "html" else b"ok"
         names = [unquote(p.split("?", 1)[1]) for p in path.split("&") if "?" in p]
         return "`".join(str(self.values.get(n, "er")) for n in names).encode()

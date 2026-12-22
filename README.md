@@ -4,6 +4,13 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.3
+
+- **STOP nie czeka w kolejce.** Idzie przed innymi poleceniami i kasuje czekające ruchy tej samej rolety. Czeka najwyżej na polecenie, które jest właśnie wysyłane.
+- **Brak spóźnionych poleceń.** Polecenie, którego nie da się wysłać w 5 s, przepada z komunikatem błędu. Nie dotyczy to STOP.
+- Nowy ruch rolety zastępuje jej starszy, jeszcze niewysłany.
+- Światła i inne polecenia idą na zmianę z serią rolet, więc nie czekają na jej koniec.
+
 ## Co nowego w 1.1.2
 
 - **Poprawka: polecenie jest wysyłane tylko raz.** Gdy sterownik zerwał połączenie bez odpowiedzi, biblioteka HTTP sama powtarzała zapis, co mogło dać drugi impuls.

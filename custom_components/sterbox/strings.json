@@ -66,6 +66,9 @@
     },
     "write_unconfirmed": {
       "message": "Sterbox {host} did not reply to command {command}. It may have been executed — check before trying again."
+    },
+    "write_expired": {
+      "message": "Command {command} could not be sent to Sterbox {host} within 5 s and was cancelled."
     }
   }
 }

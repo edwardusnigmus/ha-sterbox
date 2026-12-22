@@ -66,6 +66,9 @@
     },
     "write_unconfirmed": {
       "message": "Sterbox {host} nie odpowiedział na polecenie {command}. Mogło się wykonać — sprawdź przed ponowieniem."
+    },
+    "write_expired": {
+      "message": "Polecenia {command} nie udało się wysłać do Sterboxa {host} w ciągu 5 s. Zostało anulowane."
     }
   }
 }

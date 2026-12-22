@@ -10,8 +10,8 @@ from .coordinator import SterboxCoordinator
 from .entity_base import SterboxEntity
 
 
-# Polecenia zapisu wysyłane do Sterboxa pojedynczo
-PARALLEL_UPDATES = 1
+# Kolejność i pojedyncze wysyłanie zapewnia kolejka poleceń (write_queue.py)
+PARALLEL_UPDATES = 0
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     config = {**entry.data, **(entry.options or {})}

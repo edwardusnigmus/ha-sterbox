@@ -72,6 +72,7 @@ MAX_VARS_PER_REQUEST = 35
 DEFAULT_REST_DELAY   = 0.1  # 100ms domyślnie
 DEFAULT_TIMEOUT      = 10  # zwiększony z 5s dla stabilności
 OFFLINE_AFTER        = 30  # po tylu sekundach bez poprawnego odczytu encje są niedostępne
+WRITE_MAX_DELAY      = 5   # polecenie niewysłane w tym czasie przepada (nie dotyczy STOP)
 OFFLINE_RETRY_DELAY  = 5   # co ile sekund ponawiać odczyt, gdy sterownik nie odpowiada
 
 # Sensor device_class → (domyślna jednostka, state_class)
