@@ -45,6 +45,7 @@ async def async_get_config_entry_diagnostics(
                 for p, b in buckets.items()
             },
             "error_counters":       dict(coordinator._error_counters),
+            "read_errors":          dict(coordinator.read_errors),
             "current_data":         dict(coordinator.data or {}),
         },
     }

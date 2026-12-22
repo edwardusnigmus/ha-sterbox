@@ -63,6 +63,14 @@ def _get_auth_stats(hass: HomeAssistant, entry_id: str) -> dict:
     return coordinator.auth_stats if coordinator else {}
 
 
+def _get_read_errors(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
+    """Zmienne, których sterownik nie podaje (tylko gdy sam odpowiada)."""
+    coordinator = _coordinator(hass, entry_id)
+    if coordinator is None or not coordinator.last_update_success:
+        return {}
+    return dict(coordinator.read_errors)
+
+
 def _get_current_data(hass: HomeAssistant, entry_id: str) -> dict:
     coordinator = _coordinator(hass, entry_id)
     if coordinator is None or coordinator.data is None:
@@ -119,6 +127,7 @@ async def ws_get_instances(
             "vars":              config.get(CONF_VARS, []),
             "groups":            config.get(CONF_GROUPS, []),
             "current_data":      _get_current_data(hass, entry.entry_id),
+            "read_errors":       _get_read_errors(hass, entry.entry_id),
             "auth_stats":        _get_auth_stats(hass, entry.entry_id),
             "version":           get_manifest_version(),
         })
@@ -334,6 +343,7 @@ def _live_payload(hass: HomeAssistant, entry_id: str) -> dict:
         "entry_id":     entry_id,
         "online":       _get_online_status(hass, entry_id),
         "current_data": _get_current_data(hass, entry_id),
+        "read_errors":  _get_read_errors(hass, entry_id),
         "auth_stats":   _get_auth_stats(hass, entry_id),
     }
 

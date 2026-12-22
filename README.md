@@ -4,6 +4,12 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.4
+
+- **Poprawka: błąd odczytu nie zostawia starej wartości.** Gdy sterownik w 3 kolejnych odczytach zwróci `er`, puste pole albo tekst zamiast liczby, wartość jest usuwana. Czujnik staje się niedostępny, a roleta bez działającej krańcówki dolnej ma stan nieznany. Pozostałe encje działają dalej.
+- Panel pokazuje ⚠ przy zmiennej, której sterownik nie podaje, a w zakładce Status liczbę takich zmiennych.
+- Po poprawnym odczycie wartość wraca sama.
+
 ## Co nowego w 1.1.3
 
 - **STOP nie czeka w kolejce.** Idzie przed innymi poleceniami i kasuje czekające ruchy tej samej rolety. Czeka najwyżej na polecenie, które jest właśnie wysyłane.
