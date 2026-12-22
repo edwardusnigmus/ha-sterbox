@@ -11,6 +11,7 @@ Kolejka poleceń jednego sterownika.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -19,6 +20,8 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from .const import WRITE_MAX_DELAY
+
+_LOGGER = logging.getLogger(__name__)
 
 # Wynik zapisu
 WRITE_OK          = "ok"
@@ -114,9 +117,10 @@ class WriteQueue:
         for cmd in [c for c in self._moves if c.covers & covers]:
             self._moves.remove(cmd)
             cmd.resolve(WRITE_SUPERSEDED)
-        # Ruch, który czeka jeszcze na zalogowanie, też można odwołać
+        # Bieżący ruch też tracimy, jeśli czeka na zalogowanie albo miałby być
+        # wysłany ponownie. Na już wysłane polecenie to nie wpływa.
         cur = self._current
-        if cur and cur.kind == KIND_MOVE and not cur.sent and cur.covers & covers:
+        if cur and cur.kind == KIND_MOVE and cur.covers & covers:
             cur.superseded = True
 
     def _arm(self, cmd: Command) -> None:
@@ -162,6 +166,11 @@ class WriteQueue:
                 except asyncio.CancelledError:
                     result = WRITE_UNCONFIRMED if cmd.sent else WRITE_REJECTED
                     raise
+                except Exception:
+                    # Jedno wadliwe polecenie nie może zatrzymać kolejnych (np. STOP)
+                    _LOGGER.exception("[%s] Unexpected error while sending", self._name)
+                    if cmd.sent:
+                        result = WRITE_UNCONFIRMED
                 finally:
                     self._current = None
                     cmd.resolve(result)

@@ -4,6 +4,11 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.7
+
+- **Poprawka: polecenie po wygaśnięciu sesji.** Integracja sama się loguje i wysyła polecenie jeszcze raz. Wcześniej pierwsze kliknięcie po wygaśnięciu sesji kończyło się błędem.
+- Gdy sterownik nie odpowie na polecenie, integracja sprawdza sesję odczytem tej samej zmiennej. Ponawia tylko wtedy, gdy sesja wygasła, czyli gdy polecenie na pewno się nie wykonało. W pozostałych przypadkach pokazuje błąd i nie ryzykuje drugiego impulsu.
+
 ## Co nowego w 1.1.6
 
 - **Poprawka: pole liczbowe w tabeli panelu nie wysyła niczego samo.** Wcześniej kliknięcie w pole i wyjście z niego wysyłało do sterownika minimum zakresu, a Enter mógł wysłać wartość dwa razy.

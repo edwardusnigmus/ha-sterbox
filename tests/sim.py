@@ -12,6 +12,8 @@ class Sim:
         self.logged_in = False
         self.mode = "ok"
         self.write_mode = "ok"  # "drop": wykonuje i zrywa, "hang": wykonuje i milczy, "er", "html"
+        self.unauth_mode = "empty"  # bez sesji: "empty" (pusta strona) | "drop" (zrywa)
+        self.probe_mode = "ok"      # po poleceniu bez odpowiedzi: "ok" | "hang"
         self.write_delay = 0.0
         self.login_delay = 0.0
         self.active_writes = self.max_active_writes = 0
@@ -78,7 +80,7 @@ class Sim:
         if kind == "root":
             return b"<html>"
         if self.password and not self.logged_in:
-            return b""
+            return None if self.unauth_mode == "drop" else b""
         if kind == "write":
             if self.write_mode == "er":
                 return b"er"
@@ -93,5 +95,7 @@ class Sim:
             if self.write_mode == "drop":
                 return None
             return b"<html>serwer</html>" if self.write_mode == "html" else b"ok"
+        if self.probe_mode == "hang" and self.writes:
+            await asyncio.sleep(3600)
         names = [unquote(p.split("?", 1)[1]) for p in path.split("&") if "?" in p]
         return "`".join(str(self.values.get(n, "er")) for n in names).encode()
