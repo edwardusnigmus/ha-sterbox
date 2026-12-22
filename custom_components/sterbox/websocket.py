@@ -14,8 +14,8 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from .coordinator import WRITE_OK, WRITE_UNCONFIRMED
 from .util import get_manifest_version
+from .write_queue import WRITE_EXPIRED, WRITE_OK, WRITE_SUPERSEDED, WRITE_UNCONFIRMED
 from .const import (
     CONF_FAILURE_THRESHOLD, CONF_GROUPS, CONF_HOST, CONF_INTERVAL_HIGH,
     CONF_INTERVAL_LOW, CONF_INTERVAL_MEDIUM, CONF_NAME, CONF_PASSWORD,
@@ -288,7 +288,9 @@ async def ws_write_value(
         return
     result = await coordinator.async_write_value(msg["circuit"], msg["query"], msg["value"])
     connection.send_result(msg["id"], {
-        "ok": result == WRITE_OK, "unconfirmed": result == WRITE_UNCONFIRMED,
+        "ok": result in (WRITE_OK, WRITE_SUPERSEDED),
+        "unconfirmed": result == WRITE_UNCONFIRMED,
+        "expired": result == WRITE_EXPIRED,
     })
 
 

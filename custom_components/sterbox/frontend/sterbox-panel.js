@@ -1189,6 +1189,9 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             <div style="margin-bottom:10px"><b>Błąd „Sterbox nie odpowiedział na polecenie”</b><br>
             <span style="color:var(--secondary-text-color)">Polecenie zostało wysłane, ale sterownik zerwał połączenie lub nie odpowiedział w 10 s. Mogło się wykonać.
             Integracja nie wysyła go drugi raz, bo to byłby drugi impuls. Sprawdź stan urządzenia i dopiero wtedy ponów.</span></div>
+            <div style="margin-bottom:10px"><b>W jakiej kolejności wychodzą polecenia?</b><br>
+            <span style="color:var(--secondary-text-color)">Każdy sterownik dostaje polecenia pojedynczo. STOP idzie na początek kolejki i kasuje czekające ruchy tej samej rolety. Nowy ruch zastępuje starszy, jeszcze niewysłany.
+            Światła i inne polecenia idą na zmianę z roletami. Polecenie, którego nie da się wysłać w 5 s, przepada z komunikatem błędu, więc roleta nie ruszy z opóźnieniem. STOP nie przepada.</span></div>
             <div><b>Nie widzę panelu Sterbox w menu</b><br>
             <span style="color:var(--secondary-text-color)">Panel jest dostępny tylko dla administratorów HA — zawiera hasła i pozwala sterować wyjściami PLC.</span></div>
           </div>
@@ -1609,6 +1612,7 @@ ${inUse} zmiennych trafi do "Bez grupy".`
         circuit, query, value,
       });
       if (res.unconfirmed) this._error = `Brak odpowiedzi na @${circuit}?${query}=${value} — polecenie mogło się wykonać, sprawdź przed ponowieniem`;
+      else if (res.expired) this._error = `Polecenia @${circuit}?${query}=${value} nie udało się wysłać w 5 s — anulowane, nic nie wysłano`;
       else if (!res.ok) this._error = `Błąd zapisu @${circuit}?${query}=${value}`;
     } catch(e) {
       this._error = "Błąd zapisu: " + e.message;

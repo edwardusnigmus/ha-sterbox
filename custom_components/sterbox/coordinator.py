@@ -24,15 +24,16 @@ from .const import (
     VAR_CIRCUIT, VAR_COVER_FB_DN, VAR_COVER_FB_UP, VAR_COVER_STATE_DN, VAR_COVER_STATE_UP,
     VAR_ENTITY_TYPE, VAR_FEEDBACK_QUERY, VAR_NAME, VAR_PRIORITY,
     VAR_QUERY, VAR_COVER_UP, VAR_COVER_DOWN, READ_CIRCUITS,
+    CIRCUIT_SCD, VAR_COVER_STOP, VAR_COVER_VAL_DOWN, VAR_COVER_VAL_STOP, VAR_COVER_VAL_UP,
+    WRITE_MAX_DELAY,
+)
+from .write_queue import (
+    KIND_MOVE, KIND_OTHER, KIND_STOP,
+    WRITE_EXPIRED, WRITE_OK, WRITE_REJECTED, WRITE_SUPERSEDED, WRITE_UNCONFIRMED,
+    Command, WriteQueue,
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-
-# Wynik zapisu
-WRITE_OK          = "ok"
-WRITE_REJECTED    = "rejected"     # sterownik nie przyjął polecenia albo go nie dostał
-WRITE_UNCONFIRMED = "unconfirmed"  # polecenie wysłane, brak odpowiedzi — mogło się wykonać
 
 
 class _NoReplyError(aiohttp.ClientError):
@@ -127,6 +128,8 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._timeout = aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
         self._authenticated = False
         self._auth_lock = asyncio.Lock()
+        self._all_vars: list[dict] = config.get(CONF_VARS, [])
+        self._writes = WriteQueue(hass, self.host, self._send_command)
         self._error_counters: dict[str, int] = {}
         self._rest_delay       = config.get(CONF_REST_DELAY, DEFAULT_REST_DELAY)
         self._reauth_interval  = int(config.get(CONF_REAUTH_INTERVAL, DEFAULT_REAUTH_INTERVAL))
@@ -176,6 +179,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def update_vars(self, new_vars: list[dict], new_intervals: dict | None = None) -> None:
         """Aktualizuje zmienne i opcjonalnie interwały bez restartu."""
+        self._all_vars = new_vars
         self._buckets = _extract_read_vars(new_vars)
         if new_intervals:
             self._intervals.update(new_intervals)
@@ -228,6 +232,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return async_get_clientsession(self.hass)
 
     async def async_shutdown(self) -> None:
+        self._writes.close()
         if self._reauth_task and not self._reauth_task.done():
             self._reauth_task.cancel()
         # Sesja jest współdzielona przez cały HA — NIE zamykamy jej tutaj.
@@ -470,31 +475,73 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "auth_count":       self._auth_count,
         }
 
-    async def async_write_value(
-        self, circuit: str, query: str, value: Any, retry: bool = True
-    ) -> str:
-        """Wysyła polecenie dokładnie raz. Zwraca WRITE_OK / _REJECTED / _UNCONFIRMED."""
-        if not await self._ensure_authenticated():
-            return WRITE_REJECTED
+    def _classify(self, circuit: str, query: str, value: Any) -> tuple[str, frozenset[str]]:
+        """
+        Rozpoznaje STOP i ruch rolety po zmiennej — tak samo dla encji rolety,
+        przycisku i panelu. Roletę identyfikuje jej zmienna „góra”.
+        """
+        if circuit != CIRCUIT_SCD:
+            return KIND_OTHER, frozenset()
+        moves, moves_same, stops = set(), set(), set()
+        for var in self._all_vars:
+            if var.get(VAR_ENTITY_TYPE) != ENTITY_COVER:
+                continue
+            key = var.get(VAR_COVER_UP) or var.get(VAR_COVER_DOWN, "")
+            for field, val_field in (
+                (VAR_COVER_UP, VAR_COVER_VAL_UP), (VAR_COVER_DOWN, VAR_COVER_VAL_DOWN),
+            ):
+                if var.get(field) == query:
+                    moves.add(key)
+                    if int(var.get(val_field, 1)) == int(value):
+                        moves_same.add(key)
+            if var.get(VAR_COVER_STOP) == query and int(var.get(VAR_COVER_VAL_STOP, 1)) == int(value):
+                stops.add(key)
+        # Ta sama zmienna i wartość dla STOP i ruchu: bezpieczniej traktować jak ruch
+        if stops and not moves_same:
+            return KIND_STOP, frozenset(stops | moves)
+        if moves:
+            return KIND_MOVE, frozenset(moves)
+        return KIND_OTHER, frozenset()
+
+    async def async_write_value(self, circuit: str, query: str, value: Any) -> str:
+        """Dodaje polecenie do kolejki sterownika i zwraca jego wynik (WRITE_*)."""
+        kind, covers = self._classify(circuit, query, value)
+        return await self._writes.submit(circuit, query, value, kind, covers)
+
+    async def _send_command(self, cmd: Command, retry: bool = True) -> str:
+        """Wysyła polecenie dokładnie raz (wywoływane przez kolejkę)."""
+        limit = None if cmd.kind == KIND_STOP else WRITE_MAX_DELAY
+        if cmd.deadline is not None:
+            limit = min(WRITE_MAX_DELAY, cmd.deadline - self.hass.loop.time())
+            if limit <= 0:
+                return WRITE_EXPIRED
+        try:
+            async with asyncio.timeout(limit):
+                if not await self._ensure_authenticated():
+                    return WRITE_SUPERSEDED if cmd.superseded else WRITE_REJECTED
+        except TimeoutError:
+            return WRITE_SUPERSEDED if cmd.superseded else WRITE_EXPIRED
+        if cmd.superseded:
+            return WRITE_SUPERSEDED
+
+        connect = WRITE_MAX_DELAY
+        if cmd.deadline is not None:
+            connect = min(connect, cmd.deadline - self.hass.loop.time())
+            if connect <= 0:
+                return WRITE_EXPIRED
+        circuit, query, value = cmd.circuit, cmd.query, cmd.value
         formatted = str(value).replace(".", ",") if circuit == "sca" else str(int(value))
         url = f"{self.base_url}@{circuit}?{quote(query, safe='')}={formatted}&"
+        cmd.sent = True
         try:
             session = await self._get_session()
             async with session.get(
-                url, timeout=self._timeout, middlewares=(_no_resend,)
+                url, middlewares=(_no_resend,),
+                timeout=aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT, connect=connect),
             ) as resp:
                 if resp.status != 200:
                     return WRITE_REJECTED
                 text = (await resp.text(errors="replace")).strip().strip("`")
-                if text == "ok":
-                    return WRITE_OK
-                # „er” = sterownik odrzucił polecenie, więc ponowienie nie da drugiego impulsu
-                if text == "er" and retry:
-                    if await self._handle_auth_error():
-                        return await self.async_write_value(
-                            circuit, query, value, retry=False
-                        )
-                return WRITE_REJECTED
         except (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError) as e:
             _LOGGER.warning("[%s] Write error: %s", self.host, self._redact(e))
             self._authenticated = False
@@ -506,21 +553,36 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self._authenticated = False
             return WRITE_UNCONFIRMED
+        if text == "ok":
+            return WRITE_OK
+        # „er” = sterownik odrzucił polecenie, więc ponowienie nie da drugiego impulsu
+        if text == "er" and retry:
+            cmd.sent = False
+            self._authenticated = False
+            self._last_auth_reason = "error_response"
+            return await self._send_command(cmd, retry=False)
+        return WRITE_REJECTED
 
-    async def async_write_or_raise(self, circuit: str, query: str, value: Any) -> None:
-        """Zapis z encji — przy niepowodzeniu UI pokazuje komunikat błędu."""
+    async def async_write_or_raise(self, circuit: str, query: str, value: Any) -> bool:
+        """
+        Zapis z encji — przy niepowodzeniu UI pokazuje komunikat błędu.
+        False = polecenie zastąpione nowszym, nic nie zostało wysłane.
+        """
         result = await self.async_write_value(circuit, query, value)
+        if result == WRITE_SUPERSEDED:
+            return False
         if result != WRITE_OK:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key=(
-                    "write_unconfirmed" if result == WRITE_UNCONFIRMED else "write_failed"
-                ),
+                translation_key={
+                    WRITE_UNCONFIRMED: "write_unconfirmed", WRITE_EXPIRED: "write_expired",
+                }.get(result, "write_failed"),
                 translation_placeholders={
                     "host": self.host,
                     "command": f"@{circuit}?{query}={value}",
                 },
             )
+        return True
 
     # ── Test połączenia ───────────────────────────────────────────────────────
 

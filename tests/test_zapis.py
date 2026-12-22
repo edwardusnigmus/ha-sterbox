@@ -91,8 +91,8 @@ async def test_panel_dostaje_informacje_o_braku_odpowiedzi(hass, hass_ws_client,
             "circuit": "scd", "query": "r_up", "value": 2})
         results.append((await client.receive_json())["result"])
     assert results == [
-        {"ok": True, "unconfirmed": False},
-        {"ok": False, "unconfirmed": True},
-        {"ok": False, "unconfirmed": False},
+        {"ok": True, "unconfirmed": False, "expired": False},
+        {"ok": False, "unconfirmed": True, "expired": False},
+        {"ok": False, "unconfirmed": False, "expired": False},
     ]
     assert len(sim.writes) == 2
