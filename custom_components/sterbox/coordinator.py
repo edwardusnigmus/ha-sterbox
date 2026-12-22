@@ -26,8 +26,9 @@ from .const import (
     VAR_ENTITY_TYPE, VAR_FEEDBACK_QUERY, VAR_NAME, VAR_PRIORITY,
     VAR_QUERY, VAR_COVER_UP, VAR_COVER_DOWN, READ_CIRCUITS,
     CIRCUIT_SCD, VAR_COVER_STOP, VAR_COVER_VAL_DOWN, VAR_COVER_VAL_STOP, VAR_COVER_VAL_UP,
-    CIRCUIT_GCA, READ_ERROR_LIMIT, SIGNAL_LIVE_UPDATE, WRITE_MAX_DELAY,
+    CIRCUIT_GCA, LOGIN_RETRY_MAX, READ_ERROR_LIMIT, SIGNAL_LIVE_UPDATE, WRITE_MAX_DELAY,
 )
+from .util import PROBE_NO_SESSION, async_probe_session
 from .write_queue import (
     KIND_MOVE, KIND_OTHER, KIND_STOP,
     WRITE_EXPIRED, WRITE_OK, WRITE_REJECTED, WRITE_SUPERSEDED, WRITE_UNCONFIRMED,
@@ -129,6 +130,10 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._timeout = aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
         self._authenticated = False
         self._auth_lock = asyncio.Lock()
+        # Logowanie jest skuteczne dopiero, gdy po nim przyjdą dane
+        self._login_unproven = False
+        self._login_failures = 0
+        self._next_login     = 0.0   # time.monotonic(); wcześniej odczyt się nie loguje
         self._all_vars: list[dict] = config.get(CONF_VARS, [])
         self._writes = WriteQueue(hass, self.host, self._send_command)
         self._error_counters: dict[str, int] = {}
@@ -281,6 +286,34 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # ── Autentykacja ─────────────────────────────────────────────────────────
 
+    @property
+    def login_rejected(self) -> bool:
+        """Kolejne logowania nie dają dostępu do danych — zwykle złe hasło."""
+        return self._login_failures >= 2
+
+    def _login_proven(self) -> None:
+        if self.login_rejected:
+            _LOGGER.info("[%s] Login works again", self.host)
+        self._login_unproven = False
+        self._login_failures = 0
+        self._next_login     = 0.0
+
+    def _login_failed(self) -> None:
+        """Trzy próby w zwykłym rytmie, potem przerwy 2× dłuższe aż do LOGIN_RETRY_MAX."""
+        self._login_unproven = False
+        self._authenticated  = False
+        self._login_failures += 1
+        delay = min(LOGIN_RETRY_MAX, OFFLINE_RETRY_DELAY * 2 ** max(0, self._login_failures - 3))
+        self._next_login = time.monotonic() + delay
+        if self._login_failures == 2:
+            _LOGGER.warning("[%s] No data after login — check the password", self.host)
+
+    def _login_undecided(self) -> None:
+        """Brak połączenia to nie złe hasło: po powrocie sterownika logujemy się od razu."""
+        self._login_unproven = False
+        self._login_failures = 0
+        self._next_login     = 0.0
+
     async def _authenticate(self) -> bool:
         try:
             session = await self._get_session()
@@ -290,14 +323,29 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._authenticated  = True
                     self._last_auth_time   = datetime.now()
                     self._auth_count      += 1
+                    self._login_unproven   = True
                     return True
                 self._log_problem("[%s] Auth HTTP %s", self.host, resp.status)
+                self._login_failed()
                 return False
         except (aiohttp.ClientError, TimeoutError) as e:
+            if self._is_dropped(e):
+                self._login_failed()
+            else:
+                self._login_undecided()
             self._log_problem("[%s] Auth error: %s", self.host, self._redact(e) or type(e).__name__)
             return False
 
-    async def _ensure_authenticated(self) -> bool:
+    @staticmethod
+    def _is_dropped(err: Exception) -> bool:
+        """Połączenie przyjęte i zamknięte bez odpowiedzi (tak wygląda też brak sesji)."""
+        return (
+            isinstance(err, (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError))
+            and not isinstance(err, aiohttp.ClientConnectorError)
+        )
+
+    async def _ensure_authenticated(self, force: bool = False) -> bool:
+        """force=True (polecenia): zaloguj się mimo przerwy po nieskutecznych próbach."""
         # Brak hasła = brak autoryzacji wymaganej
         if not self.password:
             self._authenticated = True
@@ -307,6 +355,8 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._auth_lock:
             if self._authenticated:
                 return True
+            if not force and time.monotonic() < self._next_login:
+                return False
             # Jedna próba: kolejną wykona następny odczyt, więc awaria sterownika
             # nie blokuje ani cyklu odczytu, ani poleceń na wiele sekund.
             return await self._authenticate()
@@ -373,8 +423,11 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _parse_response(
         self, text: str, variables: list[dict], final: bool = True
-    ) -> dict[str, Any]:
-        """final=False: przy samych błędach nastąpi ponowna próba, więc ich nie liczymy."""
+    ) -> tuple[dict[str, Any], bool]:
+        """
+        Zwraca (wartości, czy to dane sterownika). Drugie False oznacza pustą lub
+        obcą treść; przy final=False nastąpi ponowna próba, więc błędów nie liczymy.
+        """
         values = self._split_values(text, len(variables))
         if values is None:
             values = text.strip("`").split("`")
@@ -383,22 +436,25 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._cycle_reads.extend((var, "", False) for var in variables)
             self._log_problem("[%s] Expected %d values, got %d",
                               self.host, len(variables), len(values))
-            return {}
+            return {}, False
         result = {}
         for var, raw in zip(variables, values):
             parsed = self._parse_value(raw, var[VAR_CIRCUIT], var[VAR_NAME])
             if parsed is not None:
                 for name in var.get("names", [var[VAR_NAME]]):
                     result[name] = parsed
-        if result or final:
+        # „er” też jest odpowiedzią sterownika: zła nazwa zmiennej to nie brak
+        # połączenia ani sesji
+        understood = bool(result) or any(raw.strip() == "er" for raw in values)
+        if understood or final:
             self._cycle_reads.extend(
                 (var, raw, any(n in result for n in var.get("names", [var[VAR_NAME]])))
                 for var, raw in zip(variables, values)
             )
-        # „er” też jest odpowiedzią sterownika: zła nazwa zmiennej to nie brak połączenia
-        if result or any(raw.strip() == "er" for raw in values):
+        if understood:
             self._contact = True
-        return result
+            self._login_proven()
+        return result, understood
 
     async def _fetch_batch(self, batch: list[dict], retry: bool = True) -> dict[str, Any]:
         if not await self._ensure_authenticated():
@@ -410,20 +466,34 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async with session.get(url, timeout=self._timeout) as resp:
                 if resp.status != 200:
                     self._log_problem("[%s] Read HTTP %s", self.host, resp.status)
-                    if retry:
+                    if self._login_unproven:
+                        self._login_failed()
+                        self._link_down = True
+                    elif retry:
                         if await self._handle_auth_error():
                             return await self._fetch_batch(batch, retry=False)
                         self._link_down = True
                     return {}
                 text   = await resp.text(errors="replace")
-                result = self._parse_response(text, batch, final=not retry)
-                if not result and retry:
+                result, understood = self._parse_response(text, batch, final=not retry)
+                if understood:
+                    return result
+                if self._login_unproven:
+                    # Świeże logowanie nic nie dało, więc kolejne od razu też nie pomoże
+                    self._login_failed()
+                    self._link_down = True
+                    return {}
+                if retry:
                     if await self._handle_auth_error():
                         return await self._fetch_batch(batch, retry=False)
                     self._link_down = True
                 return result
         except (aiohttp.ClientError, TimeoutError) as e:
             self._log_problem("[%s] Read error: %s", self.host, self._redact(e) or type(e).__name__)
+            if not self._is_dropped(e):
+                self._login_undecided()
+            elif self._login_unproven:
+                self._login_failed()
             # Sesja jest współdzielona — nie zamykamy, tylko resetujemy autoryzację.
             # Bez czekania i ponawiania tutaj: zrobi to następny cykl.
             self._authenticated = False
@@ -505,13 +575,14 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
 
         if self._failing_since is not None:
+            hint = " (no data after login, check the password)" if self.login_rejected else ""
             silence = time.monotonic() - self._failing_since
             if self._offline or silence >= self.offline_after:
                 if not self._offline:
                     # Od teraz jeden wspólny rytm prób dla wszystkich priorytetów
                     self._offline = True
                     self._next_poll = dict.fromkeys(self._next_poll, now + OFFLINE_RETRY_DELAY)
-                raise UpdateFailed(f"[{self.host}] No valid response for {silence:.0f} s")
+                raise UpdateFailed(f"[{self.host}] No valid response for {silence:.0f} s{hint}")
 
         return combined
 
@@ -537,6 +608,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "last_auth_time":   self._last_auth_time.strftime("%H:%M:%S %d.%m") if self._last_auth_time else None,
             "last_auth_reason": reason_labels.get(self._last_auth_reason, self._last_auth_reason),
             "auth_count":       self._auth_count,
+            "login_rejected":   self.login_rejected,
         }
 
     def _classify(self, circuit: str, query: str, value: Any) -> tuple[str, frozenset[str]]:
@@ -581,7 +653,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return WRITE_EXPIRED
         try:
             async with asyncio.timeout(limit):
-                if not await self._ensure_authenticated():
+                if not await self._ensure_authenticated(force=True):
                     return WRITE_SUPERSEDED if cmd.superseded else WRITE_REJECTED
         except TimeoutError:
             return WRITE_SUPERSEDED if cmd.superseded else WRITE_EXPIRED
@@ -620,12 +692,17 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._authenticated = False
             return WRITE_UNCONFIRMED
         if text == "ok":
+            self._login_proven()
             return WRITE_OK
         if text == "":
             # Bez sesji sterownik nie wykonuje polecenia i nie odpowiada. Tak samo
             # wygląda polecenie wykonane, ale bez odpowiedzi — rozstrzyga odczyt.
-            expired = retry and await self._session_expired(cmd)
+            expired = await self._session_expired(cmd)
             self._authenticated = False
+            if expired and not retry:
+                # Bez sesji mimo świeżego logowania: polecenie się nie wykonało
+                self._login_failed()
+                return WRITE_REJECTED
             if not expired:
                 _LOGGER.warning("[%s] No reply to @%s?%s=%s — not sent again",
                                 self.host, circuit, query, formatted)
@@ -635,12 +712,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_auth_reason = "session_expired"
             cmd.sent = False
             return await self._send_command(cmd, retry=False)
-        # „er” = sterownik odrzucił polecenie, więc ponowienie nie da drugiego impulsu
-        if text == "er" and retry:
-            cmd.sent = False
-            self._authenticated = False
-            self._last_auth_reason = "error_response"
-            return await self._send_command(cmd, retry=False)
+        # „er” lub inna treść: sterownik odrzucił polecenie, logowanie tego nie zmieni
         return WRITE_REJECTED
 
     async def _session_expired(self, cmd: Command) -> bool:
@@ -657,17 +729,9 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if limit <= 0:
                 return False
         circuit = CIRCUIT_GCD if cmd.circuit == CIRCUIT_SCD else CIRCUIT_GCA
-        url = f"{self.base_url}@{circuit}?{quote(cmd.query, safe='')}&"
-        try:
-            session = await self._get_session()
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=limit)) as resp:
-                return resp.status == 200 and not (await resp.text(errors="replace")).strip()
-        except aiohttp.ClientConnectorError:
-            return False
-        except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError):
-            return True
-        except (aiohttp.ClientError, TimeoutError):
-            return False
+        session = await self._get_session()
+        return PROBE_NO_SESSION == await async_probe_session(
+            session, self.host, circuit, cmd.query, limit)
 
     async def async_write_or_raise(self, circuit: str, query: str, value: Any) -> bool:
         """
@@ -711,8 +775,10 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     result["error"] = f"HTTP {resp.status}"
                     return result
         except (aiohttp.ClientError, TimeoutError) as e:
-            result["error"] = self._redact(e)
-            return result
+            # Bez sesji sterownik może zamknąć połączenie; rozstrzygnie logowanie
+            if not (self.password and self._is_dropped(e)):
+                result["error"] = self._redact(e) or type(e).__name__
+                return result
 
         # Test autoryzacji
         self._authenticated = False
@@ -726,6 +792,9 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if sample:
             t1 = time.monotonic()
             read_result = await self._fetch_batch(sample, retry=False)
+            if self.password and not self._authenticated:
+                result["auth_ok"] = False
+                result["error"]   = "Brak danych po zalogowaniu — sprawdź hasło"
             result["read_ms"]  = round((time.monotonic() - t1) * 1000)
             result["read_ok"]  = bool(read_result)
             result["read_val"] = str(read_result) if read_result else "brak danych"

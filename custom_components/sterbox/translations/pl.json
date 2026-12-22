@@ -42,7 +42,7 @@
     },
     "error": {
       "cannot_connect": "Brak połączenia ze Sterboxem pod tym adresem. Sprawdź IP i czy sterownik jest w sieci.",
-      "invalid_auth": "Sterbox odrzucił hasło."
+      "invalid_auth": "Sterbox nie podaje danych po zalogowaniu. Sprawdź hasło."
     }
   },
   "options": {

@@ -42,7 +42,7 @@
     },
     "error": {
       "cannot_connect": "Cannot reach a Sterbox at this address. Check the IP and that the controller is online.",
-      "invalid_auth": "The Sterbox rejected the password."
+      "invalid_auth": "The Sterbox returns no data after login. Check the password."
     }
   },
   "options": {
