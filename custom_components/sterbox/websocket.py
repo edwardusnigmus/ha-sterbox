@@ -7,13 +7,15 @@ Zasady przeładowania (od 1.0.6):
 Wszystkie komendy wymagają uprawnień administratora (zwracają hasło, sterują PLC).
 """
 from __future__ import annotations
+import hashlib
+import json
 import logging
 from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from .util import get_manifest_version
 from .write_queue import WRITE_EXPIRED, WRITE_OK, WRITE_SUPERSEDED, WRITE_UNCONFIRMED
 from .const import (
@@ -97,6 +99,51 @@ def _structural(vars_list: list[dict]) -> list[dict]:
     ]
 
 
+def _list_rev(config: dict[str, Any]) -> str:
+    """Skrót aktualnych zmiennych i grup. Zmienia się przy każdej ich zmianie."""
+    content = json.dumps(
+        [config.get(CONF_VARS, []), config.get(CONF_GROUPS, [])], sort_keys=True)
+    return hashlib.sha256(content.encode()).hexdigest()[:16]
+
+
+def _reject_stale(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any], config: dict[str, Any]
+) -> bool:
+    """
+    Panel zapisuje całą listę, więc zapis zrobiony ze starej listy skasowałby
+    zmiany z innej karty. Brak „rev” = panel sprzed 1.1.9 otwarty przed aktualizacją.
+    """
+    if msg.get("rev") == _list_rev(config):
+        return False
+    connection.send_error(
+        msg["id"], "stale",
+        "Lista zmiennych zmieniła się w innej karcie lub oknie. "
+        "Nic nie zapisano — odśwież stronę i powtórz zmianę.")
+    return True
+
+
+async def _save_lists(
+    hass: HomeAssistant, entry: ConfigEntry, config: dict[str, Any],
+    new_vars: list[dict], new_groups: list[str],
+) -> dict[str, Any]:
+    """Zapisuje zmienne i grupy razem; przeładowuje tylko, gdy trzeba odtworzyć encje."""
+    old_vars = config.get(CONF_VARS, [])
+    # Przeładowanie tylko gdy zmieniło się coś poza priorytetem/grupą
+    # (nowa/usunięta zmienna, obwód, typ, jednostka, ikona, krańcówki...)
+    needs_reload = _structural(old_vars) != _structural(new_vars)
+    options = {**config, CONF_VARS: new_vars, CONF_GROUPS: new_groups}
+    hass.config_entries.async_update_entry(entry, options=options)
+
+    if needs_reload:
+        await hass.config_entries.async_reload(entry.entry_id)
+    elif new_vars != old_vars and (coordinator := _coordinator(hass, entry.entry_id)):
+        coordinator.update_vars(new_vars)
+        await coordinator.async_request_refresh()
+    # Inne otwarte karty wczytają nową listę
+    async_dispatcher_send(hass, SIGNAL_LIVE_UPDATE, entry.entry_id)
+    return {"success": True, "reloaded": needs_reload, "rev": _list_rev(options)}
+
+
 # ── Get instances ─────────────────────────────────────────────────────────────
 
 @websocket_api.require_admin
@@ -126,6 +173,7 @@ async def ws_get_instances(
             "password":          config.get(CONF_PASSWORD, ""),
             "vars":              config.get(CONF_VARS, []),
             "groups":            config.get(CONF_GROUPS, []),
+            "rev":               _list_rev(config),
             "current_data":      _get_current_data(hass, entry.entry_id),
             "read_errors":       _get_read_errors(hass, entry.entry_id),
             "auth_stats":        _get_auth_stats(hass, entry.entry_id),
@@ -141,6 +189,7 @@ async def ws_get_instances(
     "type": "sterbox/update_vars",
     vol.Required("entry_id"): str,
     vol.Required("vars"): list,
+    vol.Optional("rev"): str,
 })
 @websocket_api.async_response
 async def ws_update_vars(
@@ -155,25 +204,11 @@ async def ws_update_vars(
         connection.send_error(msg["id"], "not_found", f"Entry {entry_id} not found")
         return
 
-    config   = _get_config(entry)
-    old_vars = config.get(CONF_VARS, [])
-    # Przeładowanie tylko gdy zmieniło się coś poza priorytetem/grupą
-    # (nowa/usunięta zmienna, obwód, typ, jednostka, ikona, krańcówki...)
-    needs_reload = _structural(old_vars) != _structural(new_vars)
-
-    hass.config_entries.async_update_entry(
-        entry, options={**config, CONF_VARS: new_vars}
-    )
-
-    if needs_reload:
-        await hass.config_entries.async_reload(entry_id)
-    else:
-        coordinator = _coordinator(hass, entry_id)
-        if coordinator:
-            coordinator.update_vars(new_vars)
-            await coordinator.async_request_refresh()
-
-    connection.send_result(msg["id"], {"success": True, "reloaded": needs_reload})
+    config = _get_config(entry)
+    if _reject_stale(connection, msg, config):
+        return
+    connection.send_result(msg["id"], await _save_lists(
+        hass, entry, config, new_vars, config.get(CONF_GROUPS, [])))
 
 
 # ── Update device ─────────────────────────────────────────────────────────────
@@ -311,6 +346,7 @@ async def ws_write_value(
     vol.Required("entry_id"): str,
     vol.Required("groups"):   list,
     vol.Optional("vars"):     list,
+    vol.Optional("rev"):      str,
 })
 @websocket_api.async_response
 async def ws_update_groups(
@@ -327,20 +363,19 @@ async def ws_update_groups(
         return
 
     config = _get_config(entry)
-    updated_vars = msg.get("vars", config.get(CONF_VARS, []))
-
-    hass.config_entries.async_update_entry(
-        entry,
-        options={**config, CONF_GROUPS: new_groups, CONF_VARS: updated_vars},
-    )
-    connection.send_result(msg["id"], {"success": True})
+    if _reject_stale(connection, msg, config):
+        return
+    connection.send_result(msg["id"], await _save_lists(
+        hass, entry, config, msg.get("vars", config.get(CONF_VARS, [])), new_groups))
 
 
 # ── Subskrypcja na żywo — wartości i stan online bez odpytywania co 5 s ──────
 
 def _live_payload(hass: HomeAssistant, entry_id: str) -> dict:
+    entry = hass.config_entries.async_get_entry(entry_id)
     return {
         "entry_id":     entry_id,
+        "rev":          _list_rev(_get_config(entry)) if entry else None,
         "online":       _get_online_status(hass, entry_id),
         "current_data": _get_current_data(hass, entry_id),
         "read_errors":  _get_read_errors(hass, entry_id),

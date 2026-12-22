@@ -120,6 +120,8 @@ class SterboxConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if error:
                 errors["base"] = error
             else:
+                # Sprawdzanie trwa, więc bierzemy ustawienia z chwili zapisu
+                config = {**entry.data, **(entry.options or {})}
                 # Opcje mają pierwszeństwo nad danymi — aktualizujemy oba miejsca,
                 # zmienne, grupy i pozostałe ustawienia zostają bez zmian.
                 return self.async_update_reload_and_abort(
@@ -152,9 +154,12 @@ class SterboxOptionsFlow(_BaseOptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
+            # Stan z chwili zapisu, nie z otwarcia okna: w międzyczasie panel
+            # mógł dodać zmienne
+            entry = self.config_entry
             return self.async_create_entry(
                 title=user_input[CONF_NAME],
-                data={**self._config, **user_input},
+                data={**entry.data, **(entry.options or {}), **user_input},
             )
         cfg = self._config
         return self.async_show_form(
