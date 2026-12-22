@@ -6,11 +6,14 @@ import os
 from homeassistant.components import panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import CONF_HOST, CONF_NAME, CONF_VARS, DOMAIN, PLATFORMS
-from .coordinator import SterboxCoordinator
+from .const import CONF_HOST, CONF_NAME, CONF_VARS, DOMAIN, PLATFORMS, SIGNAL_LIVE_UPDATE
+from .coordinator import SterboxConfigEntry, SterboxCoordinator
+from .entity_base import var_unique_id
 from .util import get_manifest_version
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,8 +36,6 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     - panel rejestrujemy w async_setup, zależności (panel_custom, frontend)
       są już załadowane bo są w manifest.json dependencies
     """
-    hass.data.setdefault(DOMAIN, {})
-
     # Serwuj pliki frontend/
     await hass.http.async_register_static_paths([
         StaticPathConfig(PANEL_URL, FRONTEND_DIR, cache_headers=False)
@@ -49,7 +50,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         sidebar_icon="mdi:chip",
         module_url=f"{PANEL_URL}/{PANEL_FILE}?v={get_manifest_version()}",
         embed_iframe=False,
-        require_admin=False,
+        require_admin=True,
     )
 
     # Rejestruj WebSocket API
@@ -60,18 +61,29 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: SterboxConfigEntry) -> bool:
     """Setup pojedynczej instancji Sterboxa."""
-    hass.data.setdefault(DOMAIN, {})
     config = _get_config(entry)
 
-    coordinator = SterboxCoordinator(hass, entry.entry_id, config)
+    coordinator = SterboxCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     coordinator.start_reauth_task()
-    hass.data[DOMAIN][entry.entry_id] = coordinator
+    entry.runtime_data = coordinator
+
+    # Encje zmiennych usuniętych w panelu znikają z HA (bez „duchów” w rejestrze)
+    _async_remove_stale_entities(hass, entry, config)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    # Panel na żywo: każda zmiana danych lub stanu online trafia do subskrybentów
+    @callback
+    def _notify_live() -> None:
+        async_dispatcher_send(hass, SIGNAL_LIVE_UPDATE, entry.entry_id)
+
+    entry.async_on_unload(coordinator.async_add_listener(_notify_live))
+    _notify_live()
+    # Brak update listenera: przeładowanie robi OptionsFlowWithReload (⚙️)
+    # oraz websocket panelu — dokładnie raz i tylko gdy jest potrzebne.
 
     _LOGGER.info(
         "Sterbox [%s / %s] ready, %d vars",
@@ -81,14 +93,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: SterboxConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        coordinator: SterboxCoordinator = hass.data[DOMAIN].pop(entry.entry_id, None)
-        if coordinator:
-            await coordinator.async_shutdown()
+        await entry.runtime_data.async_shutdown()
+        async_dispatcher_send(hass, SIGNAL_LIVE_UPDATE, entry.entry_id)
     return unload_ok
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+@callback
+def _async_remove_stale_entities(
+    hass: HomeAssistant, entry: SterboxConfigEntry, config: dict
+) -> None:
+    """Usuwa z rejestru encje, których zmienne nie istnieją już w konfiguracji."""
+    if CONF_VARS not in config:
+        return  # brak listy zmiennych w ogóle — nic nie ruszamy
+    expected = {var_unique_id(entry.entry_id, var) for var in config[CONF_VARS]}
+    registry = er.async_get(hass)
+    for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if reg_entry.unique_id not in expected:
+            _LOGGER.info("Sterbox: usuwam nieistniejącą encję %s", reg_entry.entity_id)
+            registry.async_remove(reg_entry.entity_id)
+

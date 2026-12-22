@@ -4,14 +4,18 @@ import logging
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import CIRCUIT_SCD, CONF_HOST, CONF_NAME, CONF_VARS, DOMAIN, ENTITY_BUTTON, VAR_BUTTON_VALUE, VAR_CIRCUIT, VAR_ENTITY_TYPE, VAR_ICON, VAR_NAME, VAR_QUERY
 from .coordinator import SterboxCoordinator
 from .entity_base import SterboxEntity
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+
+# Polecenia zapisu wysyłane do Sterboxa pojedynczo
+PARALLEL_UPDATES = 1
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     config = {**entry.data, **(entry.options or {})}
-    coordinator: SterboxCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     name = config.get(CONF_NAME, entry.title)
     host = config.get(CONF_HOST, "")
     entities = [
@@ -29,4 +33,4 @@ class SterboxButton(SterboxEntity, ButtonEntity):
         self._button_value = var.get(VAR_BUTTON_VALUE, 1)
 
     async def async_press(self) -> None:
-        await self.coordinator.async_write_value(CIRCUIT_SCD, self._query, self._button_value)
+        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._query, self._button_value)

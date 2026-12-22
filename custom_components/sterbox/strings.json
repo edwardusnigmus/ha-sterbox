@@ -3,38 +3,66 @@
   "config": {
     "step": {
       "user": {
-        "title": "Dodaj Sterbox",
-        "description": "Zmiennymi zarządzasz przez panel boczny Sterbox po dodaniu integracji.",
+        "title": "Add Sterbox",
+        "description": "Manage variables in the Sterbox side panel after adding the integration.",
         "data": {
-          "name": "Nazwa (np. Dom, Garaż)",
-          "host": "Adres IP (np. 10.1.0.181)",
-          "password": "Hasło autoryzacji (opcjonalne — zostaw puste jeśli Sterbox go nie wymaga)",
-          "interval_high": "Interwał wysoki (s)",
-          "interval_medium": "Interwał średni (s)",
-          "interval_low": "Interwał niski (s)",
-          "rest_delay": "Przerwa między paczkami (s)"
+          "name": "Name",
+          "host": "IP address",
+          "password": "Authorization password",
+          "interval_high": "High interval (s)",
+          "interval_medium": "Medium interval (s)",
+          "interval_low": "Low interval (s)",
+          "rest_delay": "Delay between batches (s)"
+        },
+        "data_description": {
+          "name": "E.g. Home, Garage — device name in Home Assistant.",
+          "host": "E.g. 10.1.0.181",
+          "password": "Leave empty if the Sterbox does not require a password.",
+          "interval_high": "Polling interval for high-priority variables.",
+          "interval_medium": "Polling interval for medium-priority variables.",
+          "interval_low": "Polling interval for low-priority variables.",
+          "rest_delay": "Pause between HTTP requests when there are more than 35 variables."
+        }
+      },
+      "reconfigure": {
+        "title": "Change IP address or password",
+        "description": "Variables, groups and other settings stay unchanged. The integration reloads after saving.",
+        "data": {
+          "host": "IP address",
+          "password": "Authorization password"
+        },
+        "data_description": {
+          "password": "Leave empty if the Sterbox does not require a password."
         }
       }
     },
     "abort": {
-      "already_configured": "Ten Sterbox (adres IP) jest już skonfigurowany."
+      "already_configured": "A Sterbox with this IP address is already configured.",
+      "reconfigure_successful": "Configuration updated."
+    },
+    "error": {
+      "cannot_connect": "Cannot reach a Sterbox at this address. Check the IP and that the controller is online.",
+      "invalid_auth": "The Sterbox rejected the password."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Edytuj urządzenie",
-        "description": "Zmiennymi zarządzasz przez panel boczny Sterbox.",
+        "title": "Device settings",
+        "description": "Change the IP and password in “Reconfigure”, variables in the Sterbox side panel. The integration reloads after saving.",
         "data": {
-          "name": "Nazwa",
-          "host": "Adres IP",
-          "password": "Hasło autoryzacji (opcjonalne)",
-          "interval_high": "Interwał wysoki (s)",
-          "interval_medium": "Interwał średni (s)",
-          "interval_low": "Interwał niski (s)",
-          "rest_delay": "Przerwa między paczkami (s)"
+          "name": "Name",
+          "interval_high": "High interval (s)",
+          "interval_medium": "Medium interval (s)",
+          "interval_low": "Low interval (s)",
+          "rest_delay": "Delay between batches (s)"
         }
       }
+    }
+  },
+  "exceptions": {
+    "write_failed": {
+      "message": "Sterbox {host} did not accept command {command}. Check the connection to the controller."
     }
   }
 }

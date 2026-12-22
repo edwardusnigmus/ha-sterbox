@@ -4,18 +4,22 @@ import asyncio
 import logging
 import time
 from datetime import datetime
+from datetime import timedelta
 from typing import Any
+from urllib.parse import quote
 import aiohttp
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     CIRCUIT_GCD, CONF_FAILURE_THRESHOLD, CONF_HOST, CONF_INTERVAL_HIGH, CONF_INTERVAL_LOW,
     CONF_INTERVAL_MEDIUM, CONF_PASSWORD, CONF_REAUTH_INTERVAL, CONF_REST_DELAY, CONF_VARS,
-    DEFAULT_AUTH_RETRY_DELAY, DEFAULT_CONNECTION_RETRY_DELAY,
     DEFAULT_FAILURE_THRESHOLD, DEFAULT_INTERVAL_HIGH, DEFAULT_INTERVAL_LOW, DEFAULT_INTERVAL_MEDIUM,
-    DEFAULT_MAX_CONNECTION_RETRIES, DEFAULT_REAUTH_INTERVAL, DEFAULT_REST_DELAY, DEFAULT_TIMEOUT,
+    DEFAULT_REAUTH_INTERVAL, DEFAULT_REST_DELAY, DEFAULT_TIMEOUT,
     DOMAIN, ENTITY_COVER, ENTITY_SWITCH_FB, MAX_VARS_PER_REQUEST,
+    OFFLINE_AFTER, OFFLINE_RETRY_DELAY,
     PRIORITY_DEFAULT, PRIORITY_HIGH, PRIORITY_LOW, PRIORITY_MEDIUM,
     VAR_CIRCUIT, VAR_COVER_FB_DN, VAR_COVER_FB_UP, VAR_COVER_STATE_DN, VAR_COVER_STATE_UP,
     VAR_ENTITY_TYPE, VAR_FEEDBACK_QUERY, VAR_NAME, VAR_PRIORITY,
@@ -25,50 +29,47 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+_PRIORITY_ORDER = {PRIORITY_HIGH: 0, PRIORITY_MEDIUM: 1, PRIORITY_LOW: 2}
+
+
 def _extract_read_vars(all_vars: list[dict]) -> dict[str, list[dict]]:
     """
     Wyciąga zmienne odczytu pogrupowane po priorytecie.
     Zwraca: {"high": [...], "medium": [...], "low": [...]}
-    Deduplikacja po (circuit, query) — ta sama zmienna nie odpytywana 2x.
+
+    Deduplikacja po (circuit, query): ten sam obwód jest odpytywany raz,
+    a odczytana wartość trafia do WSZYSTKICH encji, które go używają
+    (lista "names"). Wspólny obwód trafia do najszybszego z ich priorytetów.
     """
-    buckets: dict[str, list[dict]] = {
-        PRIORITY_HIGH:   [],
-        PRIORITY_MEDIUM: [],
-        PRIORITY_LOW:    [],
-    }
-    seen: set[tuple] = set()
+    entries: dict[tuple[str, str], dict] = {}
 
     def _add(circuit: str, query: str, name: str, priority: str) -> None:
         key = (circuit, query)
-        if key in seen:
+        entry = entries.get(key)
+        if entry is None:
+            entries[key] = {
+                VAR_NAME: name, VAR_CIRCUIT: circuit, VAR_QUERY: query,
+                "names": [name], "_priority": priority,
+            }
             return
-        seen.add(key)
-        # Trafia do najszybszego bucketu jeśli już jest w wolniejszym
-        buckets[priority].append({
-            VAR_NAME: name,
-            VAR_CIRCUIT: circuit,
-            VAR_QUERY: query,
-        })
+        if name not in entry["names"]:
+            entry["names"].append(name)
+        if _PRIORITY_ORDER[priority] < _PRIORITY_ORDER[entry["_priority"]]:
+            entry["_priority"] = priority
 
     for var in all_vars:
         etype    = var.get(VAR_ENTITY_TYPE, "")
         priority = var.get(VAR_PRIORITY, PRIORITY_DEFAULT)
-        if priority not in buckets:
+        if priority not in _PRIORITY_ORDER:
             priority = PRIORITY_HIGH
 
         if etype == ENTITY_COVER:
-            if var.get(VAR_COVER_STATE_UP):
-                _add(CIRCUIT_GCD, var[VAR_COVER_STATE_UP],
-                     f"{var[VAR_NAME]}_state_up", priority)
-            if var.get(VAR_COVER_STATE_DN):
-                _add(CIRCUIT_GCD, var[VAR_COVER_STATE_DN],
-                     f"{var[VAR_NAME]}_state_dn", priority)
-            if var.get(VAR_COVER_FB_UP):
-                _add(CIRCUIT_GCD, var[VAR_COVER_FB_UP],
-                     f"{var[VAR_NAME]}_fb_up", priority)
-            if var.get(VAR_COVER_FB_DN):
-                _add(CIRCUIT_GCD, var[VAR_COVER_FB_DN],
-                     f"{var[VAR_NAME]}_fb_dn", priority)
+            for field, suffix in (
+                (VAR_COVER_STATE_UP, "state_up"), (VAR_COVER_STATE_DN, "state_dn"),
+                (VAR_COVER_FB_UP, "fb_up"),       (VAR_COVER_FB_DN, "fb_dn"),
+            ):
+                if var.get(field):
+                    _add(CIRCUIT_GCD, var[field], f"{var[VAR_NAME]}_{suffix}", priority)
         elif etype == ENTITY_SWITCH_FB:
             fb = var.get(VAR_FEEDBACK_QUERY, "")
             if fb:
@@ -76,6 +77,9 @@ def _extract_read_vars(all_vars: list[dict]) -> dict[str, list[dict]]:
         elif var.get(VAR_CIRCUIT) in READ_CIRCUITS:
             _add(var[VAR_CIRCUIT], var[VAR_QUERY], var[VAR_NAME], priority)
 
+    buckets: dict[str, list[dict]] = {PRIORITY_HIGH: [], PRIORITY_MEDIUM: [], PRIORITY_LOW: []}
+    for entry in entries.values():
+        buckets[entry.pop("_priority")].append(entry)
     return buckets
 
 
@@ -87,7 +91,11 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     low    → co interval_low sekund    (domyślnie 10s)
     """
 
-    def __init__(self, hass: HomeAssistant, entry_id: str, config: dict) -> None:
+    config_entry: SterboxConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        config   = {**entry.data, **(entry.options or {})}
+        entry_id = entry.entry_id
         self.host     = config[CONF_HOST]
         self.password = config[CONF_PASSWORD]
         self._timeout = aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
@@ -99,6 +107,11 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reauth_task: asyncio.Task | None = None
         self._failure_threshold   = int(config.get(CONF_FAILURE_THRESHOLD, DEFAULT_FAILURE_THRESHOLD))
         self._consecutive_failures = 0
+        # Wykrywanie zaniku sterownika
+        self._contact   = False  # w bieżącym cyklu przyszła poprawna odpowiedź
+        self._link_down = False  # w bieżącym cyklu brak połączenia lub logowania
+        self._failing_since: float | None = None  # początek serii nieudanych odczytów
+        self._offline   = False
         # Statystyki autoryzacji
         self._last_auth_time:   datetime | None = None
         self._last_auth_reason: str = "startup"
@@ -125,11 +138,14 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # DataUpdateCoordinator z interwałem = najkrótszy z priorytetów
         # Używamy go tylko do zarządzania stanem (last_update_success, listeners)
         # Faktyczne odpytywanie robimy sami w _async_update_data
-        from datetime import timedelta
         super().__init__(
             hass, _LOGGER,
+            config_entry=entry,
             name=f"{DOMAIN}_{entry_id}",
             update_interval=timedelta(seconds=self._intervals[PRIORITY_HIGH]),
+            # Encje odświeżają stan tylko gdy dane faktycznie się zmieniły
+            # (przy odpytywaniu co 1 s to duża oszczędność dla HA)
+            always_update=False,
         )
 
     def update_vars(self, new_vars: list[dict], new_intervals: dict | None = None) -> None:
@@ -139,6 +155,19 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._intervals.update(new_intervals)
         total = sum(len(b) for b in self._buckets.values())
         _LOGGER.info("[%s] vars updated: %d read queries across buckets", self.host, total)
+
+    def apply_runtime_options(self, rest_delay: float, failure_threshold: int) -> None:
+        """Ustawienia, które działają od razu — bez przeładowania integracji."""
+        self._rest_delay        = float(rest_delay)
+        self._failure_threshold = int(failure_threshold)
+
+    @property
+    def offline_after(self) -> float:
+        """
+        Czas bez poprawnego odczytu, po którym encje stają się niedostępne.
+        Co najmniej OFFLINE_AFTER; wyższa tolerancja błędów może go wydłużyć.
+        """
+        return max(OFFLINE_AFTER, self._failure_threshold * self._intervals[PRIORITY_HIGH])
 
     @property
     def read_vars(self) -> list[dict]:
@@ -156,7 +185,15 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @property
     def auth_url(self) -> str:
-        return f"{self.base_url}u7.cgi?q0={self.password}"
+        return f"{self.base_url}u7.cgi?q0={quote(self.password, safe='')}"
+
+    def _redact(self, text: Any) -> str:
+        """Usuwa hasło z komunikatów (wyjątki aiohttp potrafią zawierać pełny URL)."""
+        text = str(text)
+        if self.password:
+            text = text.replace(quote(self.password, safe=""), "***")
+            text = text.replace(self.password, "***")
+        return text
 
     # ── Sesja ────────────────────────────────────────────────────────────────
 
@@ -186,10 +223,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Co reauth_interval minut odświeża sesję zanim Sterbox ją zerwie.
         Pomija autoryzację jeśli hasło nie jest ustawione.
 
-        WAŻNE: robi pojedynczą próbę BEZ _auth_lock i BEZ retry.
-        _ensure_authenticated() (retry x5, do 60s trzymania locka) blokowałby
-        główny cykl odczytu czekający na ten sam lock — powodując
-        "Timeout fetching data" i chwilowe unavailable encji.
+        Pojedyncza próba BEZ _auth_lock, żeby nie wstrzymywać cyklu odczytu.
         """
         while True:
             await asyncio.sleep(self._reauth_interval * 60)
@@ -202,9 +236,12 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "[%s] Proactive re-auth failed — will retry on next read", self.host
                 )
                 self._authenticated = False
-                # UWAGA: celowo NIE wołamy tu _ensure_authenticated() — wchodziłoby
-                # w _auth_lock z retry x5 (do 60s) i blokowało główny cykl odczytu.
-                # Kolejny odczyt sam wykona pełny retry przy najbliższej próbie.
+                # Ponowne logowanie wykona najbliższy odczyt.
+
+    def _log_problem(self, msg: str, *args: Any) -> None:
+        """Pierwszy błąd serii jako ostrzeżenie, kolejne tylko w DEBUG."""
+        level = logging.WARNING if self._failing_since is None else logging.DEBUG
+        _LOGGER.log(level, msg, *args)
 
     # ── Autentykacja ─────────────────────────────────────────────────────────
 
@@ -218,10 +255,10 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._last_auth_time   = datetime.now()
                     self._auth_count      += 1
                     return True
-                _LOGGER.warning("[%s] Auth HTTP %s", self.host, resp.status)
+                self._log_problem("[%s] Auth HTTP %s", self.host, resp.status)
                 return False
         except (aiohttp.ClientError, TimeoutError) as e:
-            _LOGGER.warning("[%s] Auth error: %s", self.host, e)
+            self._log_problem("[%s] Auth error: %s", self.host, self._redact(e) or type(e).__name__)
             return False
 
     async def _ensure_authenticated(self) -> bool:
@@ -234,16 +271,9 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._auth_lock:
             if self._authenticated:
                 return True
-            for attempt in range(1, DEFAULT_MAX_CONNECTION_RETRIES + 1):
-                _LOGGER.info("[%s] Auth attempt %d/%d", self.host, attempt,
-                             DEFAULT_MAX_CONNECTION_RETRIES)
-                if await self._authenticate():
-                    return True
-                if attempt < DEFAULT_MAX_CONNECTION_RETRIES:
-                    await asyncio.sleep(DEFAULT_AUTH_RETRY_DELAY)
-            _LOGGER.error("[%s] Auth failed after %d attempts",
-                          self.host, DEFAULT_MAX_CONNECTION_RETRIES)
-            return False
+            # Jedna próba: kolejną wykona następny odczyt, więc awaria sterownika
+            # nie blokuje ani cyklu odczytu, ani poleceń na wiele sekund.
+            return await self._authenticate()
 
     async def _handle_auth_error(self, reason: str = "error_response") -> bool:
         self._authenticated    = False
@@ -253,7 +283,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ── Zapytania ────────────────────────────────────────────────────────────
 
     def _build_read_query(self, variables: list[dict]) -> str:
-        return "".join(f"@{v[VAR_CIRCUIT]}?{v[VAR_QUERY]}&" for v in variables)
+        return "".join(f"@{v[VAR_CIRCUIT]}?{quote(v[VAR_QUERY], safe='')}&" for v in variables)
 
     def _parse_value(self, raw: str, circuit: str, varname: str) -> float | int | None:
         value = raw.strip()
@@ -273,43 +303,49 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _parse_response(self, text: str, variables: list[dict]) -> dict[str, Any]:
         values = text.strip("`").split("`")
         if len(values) != len(variables):
-            _LOGGER.warning("[%s] Expected %d values, got %d",
-                            self.host, len(variables), len(values))
+            self._log_problem("[%s] Expected %d values, got %d",
+                              self.host, len(variables), len(values))
             return {}
         result = {}
         for var, raw in zip(variables, values):
             parsed = self._parse_value(raw, var[VAR_CIRCUIT], var[VAR_NAME])
             if parsed is not None:
-                result[var[VAR_NAME]] = parsed
+                for name in var.get("names", [var[VAR_NAME]]):
+                    result[name] = parsed
+        # „er” też jest odpowiedzią sterownika: zła nazwa zmiennej to nie brak połączenia
+        if result or any(raw.strip() == "er" for raw in values):
+            self._contact = True
         return result
 
     async def _fetch_batch(self, batch: list[dict], retry: bool = True) -> dict[str, Any]:
         if not await self._ensure_authenticated():
+            self._link_down = True
             return {}
         url = self.base_url + self._build_read_query(batch)
         try:
             session = await self._get_session()
             async with session.get(url, timeout=self._timeout) as resp:
                 if resp.status != 200:
-                    _LOGGER.warning("[%s] Read HTTP %s", self.host, resp.status)
-                    if retry and await self._handle_auth_error():
-                        return await self._fetch_batch(batch, retry=False)
+                    self._log_problem("[%s] Read HTTP %s", self.host, resp.status)
+                    if retry:
+                        if await self._handle_auth_error():
+                            return await self._fetch_batch(batch, retry=False)
+                        self._link_down = True
                     return {}
-                text   = await resp.text()
+                text   = await resp.text(errors="replace")
                 result = self._parse_response(text, batch)
                 if not result and retry:
                     if await self._handle_auth_error():
                         return await self._fetch_batch(batch, retry=False)
+                    self._link_down = True
                 return result
         except (aiohttp.ClientError, TimeoutError) as e:
-            _LOGGER.warning("[%s] Read error: %s", self.host, e)
-            # Sesja jest współdzielona — nie zamykamy, tylko resetujemy autoryzację
+            self._log_problem("[%s] Read error: %s", self.host, self._redact(e) or type(e).__name__)
+            # Sesja jest współdzielona — nie zamykamy, tylko resetujemy autoryzację.
+            # Bez czekania i ponawiania tutaj: zrobi to następny cykl.
             self._authenticated = False
             self._last_auth_reason = "connection_error"
-            if retry:
-                await asyncio.sleep(DEFAULT_CONNECTION_RETRY_DELAY)
-                if await self._ensure_authenticated():
-                    return await self._fetch_batch(batch, retry=False)
+            self._link_down = True
             return {}
 
     async def _fetch_bucket(self, priority: str) -> dict[str, Any]:
@@ -324,6 +360,8 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         for i, batch in enumerate(batches):
             combined.update(await self._fetch_batch(batch))
+            if self._link_down:
+                break  # sterownik nie odpowiada — nie czekaj na timeout każdej paczki
             if i < len(batches) - 1 and self._rest_delay > 0:
                 await asyncio.sleep(self._rest_delay)
         return combined
@@ -337,30 +375,49 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Zachowuje poprzednie dane — aktualizuje tylko to co odpytano.
         """
         now = time.monotonic()
-        combined: dict[str, Any] = dict(self.data or {})
-        any_fetched = False
+        # Po awarii nie wracamy do starych wartości — wszystko czytamy od nowa
+        combined: dict[str, Any] = {} if self._offline else dict(self.data or {})
+        self._contact = self._link_down = False
+        attempted: list[str] = []
 
-        for priority in [PRIORITY_HIGH, PRIORITY_MEDIUM, PRIORITY_LOW]:
-            if now >= self._next_poll[priority]:
-                result = await self._fetch_bucket(priority)
-                if result:
-                    combined.update(result)
-                    any_fetched = True
-                self._next_poll[priority] = now + self._intervals[priority]
+        for priority in (PRIORITY_HIGH, PRIORITY_MEDIUM, PRIORITY_LOW):
+            if not self._buckets[priority]:
+                continue
+            # Powrót po awarii: pierwszy udany odczyt pociąga za sobą pozostałe
+            if now < self._next_poll[priority] and not (self._offline and self._contact):
+                continue
+            attempted.append(priority)
+            combined.update(await self._fetch_bucket(priority))
+            self._next_poll[priority] = now + self._intervals[priority]
+            if self._link_down:
+                self._next_poll[priority] = now + min(
+                    self._intervals[priority], OFFLINE_RETRY_DELAY)
+                break
 
-        if not any_fetched and not combined:
-            total_vars = sum(len(b) for b in self._buckets.values())
-            if total_vars > 0:
-                self._consecutive_failures += 1
-                _LOGGER.debug("[%s] No data — failure %d/%d", self.host,
-                    self._consecutive_failures, self._failure_threshold)
-                if self._consecutive_failures >= self._failure_threshold:
-                    raise UpdateFailed(
-                        f"[{self.host}] No data after {self._consecutive_failures} failures"
-                    )
-                return dict(self.data or {})
-        else:
+        if self._contact:
             self._consecutive_failures = 0
+            self._failing_since = None
+            self._offline = False
+            return combined
+
+        if attempted:
+            self._consecutive_failures += 1
+            if self._failing_since is None:
+                self._failing_since = now
+            for priority in attempted:
+                self._next_poll[priority] = now + (
+                    OFFLINE_RETRY_DELAY if self._offline
+                    else min(self._intervals[priority], OFFLINE_RETRY_DELAY)
+                )
+
+        if self._failing_since is not None:
+            silence = time.monotonic() - self._failing_since
+            if self._offline or silence >= self.offline_after:
+                if not self._offline:
+                    # Od teraz jeden wspólny rytm prób dla wszystkich priorytetów
+                    self._offline = True
+                    self._next_poll = dict.fromkeys(self._next_poll, now + OFFLINE_RETRY_DELAY)
+                raise UpdateFailed(f"[{self.host}] No valid response for {silence:.0f} s")
 
         return combined
 
@@ -393,7 +450,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not await self._ensure_authenticated():
             return False
         formatted = str(value).replace(".", ",") if circuit == "sca" else str(int(value))
-        url = f"{self.base_url}@{circuit}?{query}={formatted}&"
+        url = f"{self.base_url}@{circuit}?{quote(query, safe='')}={formatted}&"
         try:
             session = await self._get_session()
             async with session.get(url, timeout=self._timeout) as resp:
@@ -409,9 +466,21 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                 return False
         except (aiohttp.ClientError, TimeoutError) as e:
-            _LOGGER.warning("[%s] Write error: %s", self.host, e)
+            _LOGGER.warning("[%s] Write error: %s", self.host, self._redact(e))
             self._authenticated = False
             return False
+
+    async def async_write_or_raise(self, circuit: str, query: str, value: Any) -> None:
+        """Zapis z encji — przy niepowodzeniu UI pokazuje komunikat błędu."""
+        if not await self.async_write_value(circuit, query, value):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={
+                    "host": self.host,
+                    "command": f"@{circuit}?{query}={value}",
+                },
+            )
 
     # ── Test połączenia ───────────────────────────────────────────────────────
 
@@ -434,7 +503,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     result["error"] = f"HTTP {resp.status}"
                     return result
         except (aiohttp.ClientError, TimeoutError) as e:
-            result["error"] = str(e)
+            result["error"] = self._redact(e)
             return result
 
         # Test autoryzacji
@@ -458,3 +527,6 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         result["ok"] = result["auth_ok"] and result["read_ok"]
         return result
+
+
+type SterboxConfigEntry = ConfigEntry[SterboxCoordinator]

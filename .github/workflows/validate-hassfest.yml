@@ -5,16 +5,13 @@ on:
     branches: [main]
   pull_request:
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 jobs:
   validate:
     name: "hassfest validation"
     runs-on: ubuntu-latest
     steps:
       - name: "Checkout the repository"
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@v5
 
       - name: "hassfest validation"
         uses: home-assistant/actions/hassfest@master

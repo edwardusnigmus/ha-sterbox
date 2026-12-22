@@ -71,9 +71,8 @@ PLATFORMS = [
 MAX_VARS_PER_REQUEST = 35
 DEFAULT_REST_DELAY   = 0.1  # 100ms domyślnie
 DEFAULT_TIMEOUT      = 10  # zwiększony z 5s dla stabilności
-DEFAULT_AUTH_RETRY_DELAY       = 2
-DEFAULT_MAX_CONNECTION_RETRIES = 5
-DEFAULT_CONNECTION_RETRY_DELAY = 5
+OFFLINE_AFTER        = 30  # po tylu sekundach bez poprawnego odczytu encje są niedostępne
+OFFLINE_RETRY_DELAY  = 5   # co ile sekund ponawiać odczyt, gdy sterownik nie odpowiada
 
 # Sensor device_class → (domyślna jednostka, state_class)
 SENSOR_DEVICE_CLASSES = {
@@ -126,3 +125,6 @@ CONF_INTERVAL_LOW    = "interval_low"
 DEFAULT_INTERVAL_HIGH   = 1
 DEFAULT_INTERVAL_MEDIUM = 5
 DEFAULT_INTERVAL_LOW    = 10
+
+# Sygnał wysyłany po każdej zmianie danych/stanu coordinatora (panel na żywo)
+SIGNAL_LIVE_UPDATE = f"{DOMAIN}_live_update"

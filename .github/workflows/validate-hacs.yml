@@ -7,16 +7,13 @@ on:
   schedule:
     - cron: "0 3 * * *"
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 jobs:
   hacs:
     name: "HACS validation"
     runs-on: ubuntu-latest
     steps:
       - name: "Checkout the repository"
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@v5
 
       - name: "HACS validation"
         uses: hacs/action@main
