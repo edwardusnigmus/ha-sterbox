@@ -31,3 +31,12 @@ def fast_offline(monkeypatch):
     monkeypatch.setattr(coordinator, "OFFLINE_AFTER", 3)
     monkeypatch.setattr(coordinator, "OFFLINE_RETRY_DELAY", 1)
     monkeypatch.setattr(coordinator, "DEFAULT_TIMEOUT", 1)
+
+
+@pytest.fixture
+async def sim():
+    from helpers import BASE
+    from sim import Sim
+    simulator = await Sim(BASE).start()
+    yield simulator
+    await simulator.stop()

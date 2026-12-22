@@ -29,6 +29,32 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+# Wynik zapisu
+WRITE_OK          = "ok"
+WRITE_REJECTED    = "rejected"     # sterownik nie przyjął polecenia albo go nie dostał
+WRITE_UNCONFIRMED = "unconfirmed"  # polecenie wysłane, brak odpowiedzi — mogło się wykonać
+
+
+class _NoReplyError(aiohttp.ClientError):
+    """Połączenie zerwane po wysłaniu polecenia."""
+
+
+async def _no_resend(
+    request: aiohttp.ClientRequest, handler: aiohttp.ClientHandlerType
+) -> aiohttp.ClientResponse:
+    """
+    aiohttp sam powtarza GET, gdy serwer zerwie połączenie bez odpowiedzi.
+    Przy zapisie oznacza to drugi impuls, dlatego zamieniamy wyjątek na taki,
+    którego aiohttp nie ponawia.
+    """
+    try:
+        return await handler(request)
+    except aiohttp.ClientConnectorError:
+        raise  # nie było połączenia, więc polecenie nie wyszło
+    except (aiohttp.ClientOSError, aiohttp.ServerDisconnectedError) as err:
+        raise _NoReplyError(str(err)) from err
+
+
 _PRIORITY_ORDER = {PRIORITY_HIGH: 0, PRIORITY_MEDIUM: 1, PRIORITY_LOW: 2}
 
 
@@ -446,36 +472,50 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_write_value(
         self, circuit: str, query: str, value: Any, retry: bool = True
-    ) -> bool:
+    ) -> str:
+        """Wysyła polecenie dokładnie raz. Zwraca WRITE_OK / _REJECTED / _UNCONFIRMED."""
         if not await self._ensure_authenticated():
-            return False
+            return WRITE_REJECTED
         formatted = str(value).replace(".", ",") if circuit == "sca" else str(int(value))
         url = f"{self.base_url}@{circuit}?{quote(query, safe='')}={formatted}&"
         try:
             session = await self._get_session()
-            async with session.get(url, timeout=self._timeout) as resp:
+            async with session.get(
+                url, timeout=self._timeout, middlewares=(_no_resend,)
+            ) as resp:
                 if resp.status != 200:
-                    return False
-                text = (await resp.text()).strip()
+                    return WRITE_REJECTED
+                text = (await resp.text(errors="replace")).strip().strip("`")
                 if text == "ok":
-                    return True
-                if "er" in text and retry:
+                    return WRITE_OK
+                # „er” = sterownik odrzucił polecenie, więc ponowienie nie da drugiego impulsu
+                if text == "er" and retry:
                     if await self._handle_auth_error():
                         return await self.async_write_value(
                             circuit, query, value, retry=False
                         )
-                return False
-        except (aiohttp.ClientError, TimeoutError) as e:
+                return WRITE_REJECTED
+        except (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError) as e:
             _LOGGER.warning("[%s] Write error: %s", self.host, self._redact(e))
             self._authenticated = False
-            return False
+            return WRITE_REJECTED
+        except (aiohttp.ClientError, TimeoutError) as e:
+            _LOGGER.warning(
+                "[%s] No reply to @%s?%s=%s (%s) — not sent again",
+                self.host, circuit, query, formatted, self._redact(e) or type(e).__name__,
+            )
+            self._authenticated = False
+            return WRITE_UNCONFIRMED
 
     async def async_write_or_raise(self, circuit: str, query: str, value: Any) -> None:
         """Zapis z encji — przy niepowodzeniu UI pokazuje komunikat błędu."""
-        if not await self.async_write_value(circuit, query, value):
+        result = await self.async_write_value(circuit, query, value)
+        if result != WRITE_OK:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="write_failed",
+                translation_key=(
+                    "write_unconfirmed" if result == WRITE_UNCONFIRMED else "write_failed"
+                ),
                 translation_placeholders={
                     "host": self.host,
                     "command": f"@{circuit}?{query}={value}",

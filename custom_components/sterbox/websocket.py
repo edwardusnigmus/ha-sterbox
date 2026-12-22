@@ -14,6 +14,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from .coordinator import WRITE_OK, WRITE_UNCONFIRMED
 from .util import get_manifest_version
 from .const import (
     CONF_FAILURE_THRESHOLD, CONF_GROUPS, CONF_HOST, CONF_INTERVAL_HIGH,
@@ -285,8 +286,10 @@ async def ws_write_value(
     if not coordinator:
         connection.send_error(msg["id"], "not_found", "Coordinator not found")
         return
-    ok = await coordinator.async_write_value(msg["circuit"], msg["query"], msg["value"])
-    connection.send_result(msg["id"], {"ok": ok})
+    result = await coordinator.async_write_value(msg["circuit"], msg["query"], msg["value"])
+    connection.send_result(msg["id"], {
+        "ok": result == WRITE_OK, "unconfirmed": result == WRITE_UNCONFIRMED,
+    })
 
 
 # ── Update groups — bez przeładowania (grupy to tylko porządek w panelu) ─────

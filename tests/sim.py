@@ -11,6 +11,7 @@ class Sim:
         self.password = password
         self.logged_in = False
         self.mode = "ok"
+        self.write_mode = "ok"  # "drop": wykonuje i zrywa, "hang": wykonuje i milczy, "er", "html"
         self.port = 0
         self.log: list[tuple[str, str]] = []
         self.writes: list[tuple[str, str]] = []
@@ -75,8 +76,16 @@ class Sim:
         if self.password and not self.logged_in:
             return b""
         if kind == "write":
+            if self.write_mode == "er":
+                return b"er"
             query, value = path.split("?", 1)[1].rstrip("&").split("=")
             self.writes.append((unquote(query), value))
+            if self.write_mode == "drop":
+                return None
+            if self.write_mode == "hang":
+                await asyncio.sleep(3600)
+            if self.write_mode == "html":
+                return b"<html>serwer</html>"
             return b"ok"
         names = [unquote(p.split("?", 1)[1]) for p in path.split("&") if "?" in p]
         return "`".join(str(self.values.get(n, "er")) for n in names).encode()
