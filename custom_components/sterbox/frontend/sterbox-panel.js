@@ -276,6 +276,7 @@ class SterboxPanel extends HTMLElement {
       if (inst.online !== ev.online) onlineChanged = true;
       inst.online       = ev.online;
       inst.current_data = ev.current_data || {};
+      inst.read_errors  = ev.read_errors  || {};
       inst.auth_stats   = ev.auth_stats   || {};
     }
     if (this._loading) return;
@@ -620,12 +621,16 @@ class SterboxPanel extends HTMLElement {
             if (existing) {
               existing.online       = inst.online;
               existing.current_data = inst.current_data || {};
+              existing.read_errors  = inst.read_errors  || {};
             }
           }
           // Odśwież current_data w _selected
           if (this._selected) {
             const fresh = res.instances.find(i => i.entry_id === this._selected.entry_id);
-            if (fresh) this._selected.current_data = fresh.current_data || {};
+            if (fresh) {
+              this._selected.current_data = fresh.current_data || {};
+              this._selected.read_errors  = fresh.read_errors  || {};
+            }
           }
           this._instances = res.instances;
           const prev  = this._selected?.entry_id;
@@ -874,7 +879,29 @@ tr:hover .acts{opacity:1}
   }
 
 
+  /** Obwody odczytu używane przez zmienną, np. ["gcd?ports17a"]. */
+  _readKeys(v) {
+    if (v.entity_type === "cover")
+      return [v.state_up, v.state_dn, v.fb_up, v.fb_dn].filter(Boolean).map(q => `gcd?${q}`);
+    if (v.entity_type === "switch_fb") return v.feedback_query ? [`gcd?${v.feedback_query}`] : [];
+    return ["gca","gcd"].includes(v.circuit) ? [`${v.circuit}?${v.query}`] : [];
+  }
+
+  /** ⚠ pod wartością: zmienne, których sterownik nie podaje. */
+  _renderReadErrors(v) {
+    const errors = this._selected?.read_errors || {};
+    return this._readKeys(v).filter(k => errors[k]).map(k => {
+      const name = k.slice(4).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+      return `<div style="font-size:11px;color:var(--warning-color,#ffa600)">⚠ ${name}: ${
+        errors[k] === "er" ? "sterownik zwraca er" : "niepoprawna wartość"}</div>`;
+    }).join("");
+  }
+
   _renderValueCell(v) {
+    return this._renderValue(v) + this._renderReadErrors(v);
+  }
+
+  _renderValue(v) {
     const data = this._selected?.current_data || {};
     const et   = v.entity_type;
     const READ = ["gca","gcd"];
@@ -1171,6 +1198,10 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
           <div style="padding:8px 0 0 12px">
             <div style="margin-bottom:10px"><b>Encja staje się niedostępna co 1-2h</b><br>
             <span style="color:var(--secondary-text-color)">Sesja Sterboxa wygasła. Włącz proaktywny re-auth (45 min) w ustawieniach urządzenia.</span></div>
+            <div style="margin-bottom:10px"><b>Co oznacza ⚠ przy zmiennej?</b><br>
+            <span style="color:var(--secondary-text-color)">Sterownik działa, ale w 3 kolejnych odczytach nie podał tej zmiennej: zwrócił <code>er</code> albo pustą lub niepoprawną wartość.
+            Zwykle to zła nazwa, zły typ (@gca zamiast @gcd) albo zmienna niedostępna przez API. Sprawdź w przeglądarce: <code>http://IP/@gcd?nazwa&amp;</code><br>
+            Stara wartość jest usuwana: czujnik staje się niedostępny, a roleta bez krańcówki dolnej ma stan nieznany. Po poprawnym odczycie wartość wraca sama.</span></div>
             <div style="margin-bottom:10px"><b>Co się dzieje, gdy Sterbox przestaje odpowiadać?</b><br>
             <span style="color:var(--secondary-text-color)">Po ok. 30 s bez poprawnego odczytu wszystkie encje tego sterownika stają się niedostępne, a panel nie pokazuje starych wartości.
             Integracja próbuje połączyć się co 5 s i po pierwszym poprawnym odczycie encje wracają same. Krótsze przerwy nie są widoczne.<br>
@@ -1254,6 +1285,8 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             <div class="sr"><span>Interwał</span><span>H:${inst.interval_high||1}s / M:${inst.interval_medium||5}s / L:${inst.interval_low||10}s</span></div>
             <div class="sr"><span>Zmiennych odczyt</span><span>${rv}</span></div>
             <div class="sr"><span>Zmiennych zapis</span><span>${wv}</span></div>
+            ${Object.keys(inst.read_errors||{}).length
+              ? `<div class="sr"><span>Błędne odczyty</span><span style="color:var(--warning-color,#ffa600)">⚠ ${Object.keys(inst.read_errors).length}</span></div>` : ""}
             <hr style="border:none;border-top:1px solid var(--divider-color);margin:6px 0">
             <div style="font-size:11px;font-weight:600;color:var(--secondary-text-color);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Autoryzacja</div>
             <div class="sr"><span>Ostatni re-auth</span><span style="font-weight:500">${auth.last_auth_time||"—"}</span></div>

@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     CIRCUIT_GCD, CONF_FAILURE_THRESHOLD, CONF_HOST, CONF_INTERVAL_HIGH, CONF_INTERVAL_LOW,
@@ -25,7 +26,7 @@ from .const import (
     VAR_ENTITY_TYPE, VAR_FEEDBACK_QUERY, VAR_NAME, VAR_PRIORITY,
     VAR_QUERY, VAR_COVER_UP, VAR_COVER_DOWN, READ_CIRCUITS,
     CIRCUIT_SCD, VAR_COVER_STOP, VAR_COVER_VAL_DOWN, VAR_COVER_VAL_STOP, VAR_COVER_VAL_UP,
-    WRITE_MAX_DELAY,
+    READ_ERROR_LIMIT, SIGNAL_LIVE_UPDATE, WRITE_MAX_DELAY,
 )
 from .write_queue import (
     KIND_MOVE, KIND_OTHER, KIND_STOP,
@@ -131,6 +132,10 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._all_vars: list[dict] = config.get(CONF_VARS, [])
         self._writes = WriteQueue(hass, self.host, self._send_command)
         self._error_counters: dict[str, int] = {}
+        # Wyniki odczytów z bieżącego cyklu: (zmienna, surowa wartość, czy poprawna)
+        self._cycle_reads: list[tuple[dict, str, bool]] = []
+        # Zmienne bez poprawnej wartości: {"gcd?ports17": "er"} (panel, diagnostyka)
+        self.read_errors: dict[str, str] = {}
         self._rest_delay       = config.get(CONF_REST_DELAY, DEFAULT_REST_DELAY)
         self._reauth_interval  = int(config.get(CONF_REAUTH_INTERVAL, DEFAULT_REAUTH_INTERVAL))
         self._reauth_task: asyncio.Task | None = None
@@ -319,21 +324,63 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _parse_value(self, raw: str, circuit: str, varname: str) -> float | int | None:
         value = raw.strip()
         if value == "er":
-            cnt = self._error_counters.get(varname, 0) + 1
-            self._error_counters[varname] = cnt
-            _LOGGER.debug("[%s] 'er' for %s (x%d)", self.host, varname, cnt)
             return None
-        self._error_counters[varname] = 0
         try:
             value = value.replace(",", ".")
             return int(float(value)) if circuit == CIRCUIT_GCD else float(value)
         except ValueError:
-            _LOGGER.warning("[%s] Cannot parse '%s' for %s", self.host, value, varname)
+            _LOGGER.debug("[%s] Cannot parse '%s' for %s", self.host, value, varname)
             return None
 
-    def _parse_response(self, text: str, variables: list[dict]) -> dict[str, Any]:
-        values = text.strip("`").split("`")
-        if len(values) != len(variables):
+    def _track_read(self, var: dict, raw: str, valid: bool) -> None:
+        """Liczy kolejne błędne odczyty zmiennej („er”, puste pole, tekst zamiast liczby)."""
+        name = var[VAR_NAME]
+        key  = f"{var[VAR_CIRCUIT]}?{var[VAR_QUERY]}"
+        if valid:
+            self._error_counters[name] = 0
+            if self.read_errors.pop(key, None) is not None:
+                _LOGGER.info("[%s] @%s is readable again", self.host, key)
+            return
+        self._error_counters[name] = self._error_counters.get(name, 0) + 1
+        if self._error_counters[name] < READ_ERROR_LIMIT:
+            return
+        if key not in self.read_errors:
+            _LOGGER.warning("[%s] @%s returns '%s' — value removed",
+                            self.host, key, raw.strip()[:40])
+        self.read_errors[key] = "er" if raw.strip() == "er" else "invalid"
+
+    def _drop_unreadable(self, data: dict[str, Any]) -> None:
+        """Usuwa stare wartości zmiennych, których sterownik już nie podaje."""
+        for bucket in self._buckets.values():
+            for var in bucket:
+                if f"{var[VAR_CIRCUIT]}?{var[VAR_QUERY]}" in self.read_errors:
+                    for name in var.get("names", [var[VAR_NAME]]):
+                        data.pop(name, None)
+
+    @staticmethod
+    def _split_values(text: str, count: int) -> list[str] | None:
+        """
+        Dzieli odpowiedź na wartości. Puste pole na początku lub końcu to brak
+        wartości, a nie powód do przesunięcia pozostałych. None = nie da się
+        jednoznacznie przypisać wartości do zmiennych.
+        """
+        values = text.strip().split("`")
+        if len(values) == count + 2 and not values[0] and not values[-1]:
+            return values[1:-1]
+        if len(values) == count + 1 and bool(values[0]) != bool(values[-1]):
+            return values[1:] if not values[0] else values[:-1]
+        return values if len(values) == count else None
+
+    def _parse_response(
+        self, text: str, variables: list[dict], final: bool = True
+    ) -> dict[str, Any]:
+        """final=False: przy samych błędach nastąpi ponowna próba, więc ich nie liczymy."""
+        values = self._split_values(text, len(variables))
+        if values is None:
+            values = text.strip("`").split("`")
+            if final:
+                # Nie wiadomo, która wartość jest czyja — cała paczka jest nieczytelna
+                self._cycle_reads.extend((var, "", False) for var in variables)
             self._log_problem("[%s] Expected %d values, got %d",
                               self.host, len(variables), len(values))
             return {}
@@ -343,6 +390,11 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if parsed is not None:
                 for name in var.get("names", [var[VAR_NAME]]):
                     result[name] = parsed
+        if result or final:
+            self._cycle_reads.extend(
+                (var, raw, any(n in result for n in var.get("names", [var[VAR_NAME]])))
+                for var, raw in zip(variables, values)
+            )
         # „er” też jest odpowiedzią sterownika: zła nazwa zmiennej to nie brak połączenia
         if result or any(raw.strip() == "er" for raw in values):
             self._contact = True
@@ -364,7 +416,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._link_down = True
                     return {}
                 text   = await resp.text(errors="replace")
-                result = self._parse_response(text, batch)
+                result = self._parse_response(text, batch, final=not retry)
                 if not result and retry:
                     if await self._handle_auth_error():
                         return await self._fetch_batch(batch, retry=False)
@@ -409,7 +461,9 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Po awarii nie wracamy do starych wartości — wszystko czytamy od nowa
         combined: dict[str, Any] = {} if self._offline else dict(self.data or {})
         self._contact = self._link_down = False
+        self._cycle_reads.clear()
         attempted: list[str] = []
+        errors_before = dict(self.read_errors)
 
         for priority in (PRIORITY_HIGH, PRIORITY_MEDIUM, PRIORITY_LOW):
             if not self._buckets[priority]:
@@ -429,6 +483,15 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._consecutive_failures = 0
             self._failing_since = None
             self._offline = False
+            # Błędy zmiennych liczymy tylko, gdy sterownik odpowiada; całkowity
+            # brak odpowiedzi obsługuje próg niedostępności.
+            for var, raw, valid in self._cycle_reads:
+                self._track_read(var, raw, valid)
+            self._drop_unreadable(combined)
+            if self.read_errors != errors_before:
+                # Panel pokazuje ⚠ także wtedy, gdy same wartości się nie zmieniły
+                async_dispatcher_send(
+                    self.hass, SIGNAL_LIVE_UPDATE, self.config_entry.entry_id)
             return combined
 
         if attempted:
