@@ -200,3 +200,24 @@ async def test_wylaczenie_czysci_kolejke(hass, sim, cover):
     count = len(sim.writes)
     await asyncio.sleep(1)
     assert len(sim.writes) == count == 1
+
+
+async def test_wyjatek_nie_zatrzymuje_kolejki(hass, sim, cover, monkeypatch):
+    entry = await setup(hass, sim, [roleta(0), roleta(1)])
+    queue = entry.runtime_data._writes
+    send = queue._send
+
+    async def broken(cmd):
+        if cmd.query == "d0":
+            await asyncio.sleep(0.1)
+            raise RuntimeError("test")
+        return await send(cmd)
+
+    monkeypatch.setattr(queue, "_send", broken)
+    closing = cover("close", 0)
+    await asyncio.sleep(0.02)
+    async with asyncio.timeout(2):
+        await cover("stop", 1)
+        with pytest.raises(HomeAssistantError):
+            await closing
+    assert queries(sim) == ["s1"]

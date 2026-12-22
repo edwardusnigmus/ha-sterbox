@@ -1267,7 +1267,8 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             <span style="color:var(--secondary-text-color)">Sterbox nie odpowiedział lub odrzucił zapis. Sprawdź połączenie (Urządzenie → Test połączenia) i nazwę obwodu zmiennej.</span></div>
             <div style="margin-bottom:10px"><b>Błąd „Sterbox nie odpowiedział na polecenie”</b><br>
             <span style="color:var(--secondary-text-color)">Polecenie zostało wysłane, ale sterownik zerwał połączenie lub nie odpowiedział w 10 s. Mogło się wykonać.
-            Integracja nie wysyła go drugi raz, bo to byłby drugi impuls. Sprawdź stan urządzenia i dopiero wtedy ponów.</span></div>
+            Jeśli przyczyną była wygasła sesja, integracja sama się loguje i wysyła polecenie jeszcze raz, więc tego błędu nie zobaczysz. W pozostałych przypadkach
+            nie wysyła go drugi raz, bo to byłby drugi impuls. Sprawdź stan urządzenia i dopiero wtedy ponów.</span></div>
             <div style="margin-bottom:10px"><b>Jak wysłać liczbę z tabeli?</b><br>
             <span style="color:var(--secondary-text-color)">Wpisz wartość i naciśnij <b>Enter</b> lub <b>✓</b>. Samo kliknięcie w pole i wyjście z niego nic nie wysyła. <b>Esc</b> czyści pole.
             Szary tekst w polu to ostatnia wartość wysłana z tego panelu, a nie odczyt ze sterownika.</span></div>

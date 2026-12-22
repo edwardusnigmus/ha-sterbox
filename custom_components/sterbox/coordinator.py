@@ -26,7 +26,7 @@ from .const import (
     VAR_ENTITY_TYPE, VAR_FEEDBACK_QUERY, VAR_NAME, VAR_PRIORITY,
     VAR_QUERY, VAR_COVER_UP, VAR_COVER_DOWN, READ_CIRCUITS,
     CIRCUIT_SCD, VAR_COVER_STOP, VAR_COVER_VAL_DOWN, VAR_COVER_VAL_STOP, VAR_COVER_VAL_UP,
-    READ_ERROR_LIMIT, SIGNAL_LIVE_UPDATE, WRITE_MAX_DELAY,
+    CIRCUIT_GCA, READ_ERROR_LIMIT, SIGNAL_LIVE_UPDATE, WRITE_MAX_DELAY,
 )
 from .write_queue import (
     KIND_MOVE, KIND_OTHER, KIND_STOP,
@@ -525,6 +525,7 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "proactive":        "Proaktywny (zaplanowany)",
             "error_response":   "Błąd odpowiedzi Sterboxa",
             "connection_error": "Błąd połączenia",
+            "session_expired":  "Wygaśnięcie sesji",
         }
         if not self.password:
             return {
@@ -609,6 +610,8 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("[%s] Write error: %s", self.host, self._redact(e))
             self._authenticated = False
             return WRITE_REJECTED
+        except _NoReplyError:
+            text = ""  # połączenie zamknięte bez odpowiedzi, jak pusta strona
         except (aiohttp.ClientError, TimeoutError) as e:
             _LOGGER.warning(
                 "[%s] No reply to @%s?%s=%s (%s) — not sent again",
@@ -618,6 +621,20 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return WRITE_UNCONFIRMED
         if text == "ok":
             return WRITE_OK
+        if text == "":
+            # Bez sesji sterownik nie wykonuje polecenia i nie odpowiada. Tak samo
+            # wygląda polecenie wykonane, ale bez odpowiedzi — rozstrzyga odczyt.
+            expired = retry and await self._session_expired(cmd)
+            self._authenticated = False
+            if not expired:
+                _LOGGER.warning("[%s] No reply to @%s?%s=%s — not sent again",
+                                self.host, circuit, query, formatted)
+                return WRITE_UNCONFIRMED
+            _LOGGER.info("[%s] Session expired, sending @%s?%s=%s again after login",
+                         self.host, circuit, query, formatted)
+            self._last_auth_reason = "session_expired"
+            cmd.sent = False
+            return await self._send_command(cmd, retry=False)
         # „er” = sterownik odrzucił polecenie, więc ponowienie nie da drugiego impulsu
         if text == "er" and retry:
             cmd.sent = False
@@ -625,6 +642,32 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_auth_reason = "error_response"
             return await self._send_command(cmd, retry=False)
         return WRITE_REJECTED
+
+    async def _session_expired(self, cmd: Command) -> bool:
+        """
+        Odczyt kontrolny tej samej zmiennej (niczego nie zmienia).
+        True tylko wtedy, gdy sterownik przyjmuje połączenia, ale na odczyt też nie
+        odpowiada. Wartość, „er”, timeout i brak połączenia dają False.
+        """
+        if not self.password:
+            return False
+        limit = WRITE_MAX_DELAY
+        if cmd.deadline is not None:
+            limit = min(limit, cmd.deadline - self.hass.loop.time())
+            if limit <= 0:
+                return False
+        circuit = CIRCUIT_GCD if cmd.circuit == CIRCUIT_SCD else CIRCUIT_GCA
+        url = f"{self.base_url}@{circuit}?{quote(cmd.query, safe='')}&"
+        try:
+            session = await self._get_session()
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=limit)) as resp:
+                return resp.status == 200 and not (await resp.text(errors="replace")).strip()
+        except aiohttp.ClientConnectorError:
+            return False
+        except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError):
+            return True
+        except (aiohttp.ClientError, TimeoutError):
+            return False
 
     async def async_write_or_raise(self, circuit: str, query: str, value: Any) -> bool:
         """
