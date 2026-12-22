@@ -25,6 +25,12 @@ const COVER_DEVICE_CLASSES = [
 ];
 
 /** Slugify — tak samo jak HA buduje entity_id */
+/** Liczba z pola; wartość domyślna tylko gdy pole jest puste lub to nie liczba (0 jest poprawne). */
+function numOr(value, fallback) {
+  const n = parseFloat(value);
+  return Number.isNaN(n) ? fallback : n;
+}
+
 function slugify(text) {
   return (text || "")
     .toLowerCase()
@@ -439,9 +445,9 @@ class SterboxPanel extends HTMLElement {
         stop:        v.stop?.trim() || "",
         state_up:    v.state_up?.trim() || "",
         state_dn:    v.state_dn?.trim() || "",
-        val_up:            parseInt(v.val_up)   || 1,
-        val_down:          parseInt(v.val_down) || 1,
-        val_stop:          parseInt(v.val_stop) || 1,
+        val_up:            numOr(v.val_up, 1),
+        val_down:          numOr(v.val_down, 1),
+        val_stop:          numOr(v.val_stop, 1),
         cover_device_class: v.cover_device_class || "blind",
         fb_up:             v.fb_up  || "",
         fb_dn:             v.fb_dn  || "",
@@ -467,7 +473,7 @@ class SterboxPanel extends HTMLElement {
     // Switch z feedbackiem — zapisz feedback_query i timeout
     if (entity_type === "switch_fb") {
       cleaned.feedback_query   = v.feedback_query?.trim() || "";
-      cleaned.feedback_timeout = parseFloat(v.feedback_timeout) || 5;
+      cleaned.feedback_timeout = numOr(v.feedback_timeout, 5);
     }
 
     cleaned.priority       = _priority;
@@ -493,8 +499,8 @@ class SterboxPanel extends HTMLElement {
     if (circuit === "sca") {
       cleaned.number_mode = v.number_mode || "slider";
       if (cleaned.number_mode === "slider") {
-        cleaned.min  = parseFloat(v.min)  || 0;
-        cleaned.max  = parseFloat(v.max)  || 100;
+        cleaned.min  = numOr(v.min, 0);
+        cleaned.max  = numOr(v.max, 100);
         cleaned.step = parseFloat(v.step) || 1;
       } else {
         // Tryb box — min/max opcjonalne
@@ -502,9 +508,12 @@ class SterboxPanel extends HTMLElement {
         if (v.max !== "" && v.max !== undefined) cleaned.max = parseFloat(v.max) || 0;
         cleaned.step = parseFloat(v.step) || 0.01;
       }
+      if (cleaned.min !== undefined && cleaned.max !== undefined && cleaned.min >= cleaned.max) {
+        this._error = "Maksimum musi być większe od minimum"; this._render(); return null;
+      }
     }
     if (circuit === "scd" && entity_type === "button") {
-      cleaned.button_value = parseInt(v.button_value) ?? 1;
+      cleaned.button_value = numOr(v.button_value, 1);
     }
     return cleaned;
   }
@@ -952,9 +961,9 @@ tr:hover .acts{opacity:1}
       const movingDn = v.fb_dn && !!parseInt(data[`${v.name}_fb_dn`] ?? 0);
       const stateIcon = movingUp ? "⬆" : movingDn ? "⬇" : isOpen ? "🔓" : isClosed ? "🔒" : "❓";
       return `<span style="font-size:12px">${stateIcon}</span>
-        <button class="ib" data-write-cir="scd" data-write-q="${v.up}" data-write-v="${v.val_up||1}" title="Góra">▲</button>
-        ${v.stop?`<button class="ib" data-write-cir="scd" data-write-q="${v.stop}" data-write-v="${v.val_stop||1}" title="Stop">■</button>`:""}
-        <button class="ib" data-write-cir="scd" data-write-q="${v.down}" data-write-v="${v.val_down||1}" title="Dół">▼</button>`;
+        <button class="ib" data-write-cir="scd" data-write-q="${v.up}" data-write-v="${v.val_up??1}" title="Góra">▲</button>
+        ${v.stop?`<button class="ib" data-write-cir="scd" data-write-q="${v.stop}" data-write-v="${v.val_stop??1}" title="Stop">■</button>`:""}
+        <button class="ib" data-write-cir="scd" data-write-q="${v.down}" data-write-v="${v.val_down??1}" title="Dół">▼</button>`;
     }
 
     // ── Number ────────────────────────────────────────────────────────────
@@ -1122,6 +1131,10 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             Roleta wymaga zdefiniowania obwodów sterowania i opcjonalnych krańcówek:<br><br>
             <b>Obwód góra/dół</b> — @scd, wartość 0/1/2 (toggle) wysyłana przy kliknięciu ▲/▼<br>
             <b>Obwód stop</b> — opcjonalny, zatrzymuje roletę<br>
+            <b>Jaką wartość wybrać?</b><br>
+            • <b>2</b> — zmienia stan wejścia na przeciwny; dla programu, w którym każda zmiana daje impuls<br>
+            • <b>1</b> — włącza zmienną; dla programu, który sam ją potem zeruje<br>
+            • <b>0</b> — wyłącza zmienną; np. STOP, gdy roleta jedzie, dopóki zmienna ma 1<br>
             <b>Krańcówka góra/dół</b> — @gcd, 1 gdy roleta w pozycji krańcowej. Aktualizuje ikonę 🔓/🔒.<br>
             <b>Feedback otwierania/zamykania</b> — @gcd, 1 gdy przekaźnik ruchu aktywny.<br>
             HA pokazuje animację ⬆ Otwieranie... / ⬇ Zamykanie... w czasie rzeczywistym.<br><br>
@@ -1443,7 +1456,7 @@ Fallback: stan lokalny po kliknięciu ▼.">?</span></label>
 przy najbliższym odczycie @gcd.
 >0 = zaloguj ostrzeżenie jeśli stan
 nie zmienił się po N sekundach.">?</span></label>
-          <input type="number" id="f-fbt" value="${v.feedback_timeout||5}" min="0" max="60">
+          <input type="number" id="f-fbt" value="${v.feedback_timeout??5}" min="0" max="60">
           <span class="hint">0 = nie sprawdzaj (stan zaktualizuje się przy najbliższym odczycie @gcd)<br>>0 = zaloguj ostrzeżenie jeśli stan nie zmienił się po N sekundach</span>
         </div>` : ""}
 
