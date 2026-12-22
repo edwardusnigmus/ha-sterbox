@@ -4,6 +4,13 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.8
+
+- **Poprawka: złe hasło nie zasypuje sterownika logowaniami.** Po trzech nieskutecznych próbach przerwy rosną do 5 minut. Zakładka Status pokazuje wtedy „brak danych po zalogowaniu — sprawdź hasło”.
+- Gdy sterownik był wyłączony lub niedostępny, logowanie po jego powrocie następuje bez dodatkowej przerwy.
+- Zmienna, dla której sterownik zwraca `er`, nie wywołuje ponownego logowania.
+- Dodawanie sterownika i „Zmień konfigurację” sprawdzają hasło próbnym odczytem. Wcześniej złe hasło mogło zostać przyjęte.
+
 ## Co nowego w 1.1.7
 
 - **Poprawka: polecenie po wygaśnięciu sesji.** Integracja sama się loguje i wysyła polecenie jeszcze raz. Wcześniej pierwsze kliknięcie po wygaśnięciu sesji kończyło się błędem.

@@ -1246,13 +1246,16 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
           <div style="padding:8px 0 0 12px">
             <div style="margin-bottom:10px"><b>Encja staje się niedostępna co 1-2h</b><br>
             <span style="color:var(--secondary-text-color)">Sesja Sterboxa wygasła. Włącz proaktywny re-auth (45 min) w ustawieniach urządzenia.</span></div>
+            <div style="margin-bottom:10px"><b>Status pokazuje „brak danych po zalogowaniu”</b><br>
+            <span style="color:var(--secondary-text-color)">Najczęściej to złe hasło. Integracja robi coraz dłuższe przerwy między logowaniami, do 5 minut, żeby nie obciążać sterownika.
+            Popraw hasło w zakładce <b>Urządzenie</b> i zapisz — wtedy loguje się od razu. Kliknięcie rolety lub innego polecenia też wymusza próbę.</span></div>
             <div style="margin-bottom:10px"><b>Co oznacza ⚠ przy zmiennej?</b><br>
             <span style="color:var(--secondary-text-color)">Sterownik działa, ale w 3 kolejnych odczytach nie podał tej zmiennej: zwrócił <code>er</code> albo pustą lub niepoprawną wartość.
             Zwykle to zła nazwa, zły typ (@gca zamiast @gcd) albo zmienna niedostępna przez API. Sprawdź w przeglądarce: <code>http://IP/@gcd?nazwa&amp;</code><br>
             Stara wartość jest usuwana: czujnik staje się niedostępny, a roleta bez krańcówki dolnej ma stan nieznany. Po poprawnym odczycie wartość wraca sama.</span></div>
             <div style="margin-bottom:10px"><b>Co się dzieje, gdy Sterbox przestaje odpowiadać?</b><br>
             <span style="color:var(--secondary-text-color)">Po ok. 30 s bez poprawnego odczytu wszystkie encje tego sterownika stają się niedostępne, a panel nie pokazuje starych wartości.
-            Integracja próbuje połączyć się co 5 s i po pierwszym poprawnym odczycie encje wracają same. Krótsze przerwy nie są widoczne.<br>
+            Integracja próbuje połączyć się co 5 s (po nieudanych logowaniach rzadziej, do 5 minut) i po pierwszym poprawnym odczycie encje wracają same. Krótsze przerwy nie są widoczne.<br>
             Sterownik bez żadnej zmiennej odczytu nie jest sprawdzany — jego encje zostają dostępne.</span></div>
             <div style="margin-bottom:10px"><b>Panel nie odświeża się po zmianie</b><br>
             <span style="color:var(--secondary-text-color)">Wymuś odświeżenie przeglądarki: Ctrl+Shift+R. Wersja JS jest cachowana.</span></div>
@@ -1344,6 +1347,7 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             <div class="sr"><span>Ostatni re-auth</span><span style="font-weight:500">${auth.last_auth_time||"—"}</span></div>
             <div class="sr"><span>Powód</span><span>${auth.last_auth_reason||"—"}</span></div>
             <div class="sr"><span>Liczba re-auth</span><span>${auth.auth_count??0}</span></div>
+            ${auth.login_rejected ? `<div class="sr"><span>Logowanie</span><span style="color:var(--error-color,#f44336)">⚠ brak danych po zalogowaniu — sprawdź hasło</span></div>` : ""}
             ${inst.reauth_interval > 0
               ? `<div class="sr"><span>Proaktywny co</span><span>${inst.reauth_interval} min</span></div>`
               : `<div class="sr"><span>Proaktywny</span><span style="color:var(--secondary-text-color)">wyłączony</span></div>`

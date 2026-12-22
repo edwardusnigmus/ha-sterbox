@@ -73,6 +73,7 @@ DEFAULT_REST_DELAY   = 0.1  # 100ms domyślnie
 DEFAULT_TIMEOUT      = 10  # zwiększony z 5s dla stabilności
 OFFLINE_AFTER        = 30  # po tylu sekundach bez poprawnego odczytu encje są niedostępne
 READ_ERROR_LIMIT     = 3   # po tylu błędnych odczytach z rzędu wartość zmiennej jest usuwana
+LOGIN_RETRY_MAX      = 300 # najdłuższa przerwa między nieskutecznymi logowaniami (s)
 WRITE_MAX_DELAY      = 5   # polecenie niewysłane w tym czasie przepada (nie dotyczy STOP)
 OFFLINE_RETRY_DELAY  = 5   # co ile sekund ponawiać odczyt, gdy sterownik nie odpowiada
 
