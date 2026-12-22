@@ -232,9 +232,95 @@ class SterboxPanel extends HTMLElement {
     if (!this._initialized) {
       this._initialized = true;
       this._load();
-      // Auto-refresh statusu co 5s — żeby kropka online/offline była aktualna
-      setInterval(() => this._refreshStatus(), 5000);
+      // Wartości i stan online na żywo — backend wysyła zmianę, panel nie odpytuje
+      this._subscribe();
     }
+  }
+
+  connectedCallback() {
+    if (this._initialized) this._subscribe();
+  }
+
+  disconnectedCallback() {
+    // Panel zamknięty / przejście na inną stronę — koniec subskrypcji i timerów
+    this._unsubscribe();
+  }
+
+  async _subscribe() {
+    if (this._unsubPromise || !this._hass?.connection) return;
+    this._unsubPromise = this._hass.connection
+      .subscribeMessage(ev => this._onLive(ev), { type: "sterbox/subscribe" })
+      .catch(() => {
+        // Starszy backend bez subskrypcji — awaryjnie odpytywanie co 5 s
+        this._unsubPromise = null;
+        if (!this._pollTimer) this._pollTimer = setInterval(() => this._refreshStatus(), 5000);
+        return null;
+      });
+  }
+
+  _unsubscribe() {
+    if (this._unsubPromise) {
+      this._unsubPromise.then(unsub => { if (unsub) unsub(); });
+      this._unsubPromise = null;
+    }
+    if (this._pollTimer) { clearInterval(this._pollTimer); this._pollTimer = null; }
+  }
+
+  /** Zdarzenie z backendu: {entry_id, online, current_data, auth_stats}. */
+  _onLive(ev) {
+    if (!ev || !ev.entry_id) return;
+    let onlineChanged = false;
+    for (const inst of [this._instances.find(i => i.entry_id === ev.entry_id),
+                        this._selected?.entry_id === ev.entry_id ? this._selected : null]) {
+      if (!inst) continue;
+      if (inst.online !== ev.online) onlineChanged = true;
+      inst.online       = ev.online;
+      inst.current_data = ev.current_data || {};
+      inst.auth_stats   = ev.auth_stats   || {};
+    }
+    if (this._loading) return;
+
+    const sr = this.shadowRoot;
+    const typing = sr.activeElement && ["INPUT","SELECT","TEXTAREA"].includes(sr.activeElement.tagName);
+    // Pełne odświeżenie tylko gdy nikt nie edytuje (żeby nie zgubić wpisywanego tekstu)
+    if ((onlineChanged || this._view === "status") && !this._editVar && !typing) {
+      this._render();
+      return;
+    }
+    // Zwykła zmiana wartości — tylko komórki „Wartość / Akcja” wybranej instancji
+    if (this._view === "vars" && this._selected?.entry_id === ev.entry_id) {
+      sr.querySelectorAll("[data-vc]").forEach(cell => {
+        if (sr.activeElement && cell.contains(sr.activeElement)) return;
+        const v = this._selected.vars[parseInt(cell.dataset.vc)];
+        if (!v) return;
+        const html = this._renderValueCell(v);
+        if (cell.innerHTML !== html) {
+          cell.innerHTML = html;
+          this._bindWriteButtons(cell);
+        }
+      });
+    }
+  }
+
+  _bindWriteButtons(root) {
+    root.querySelectorAll("[data-write-cir]:not([data-number-input])").forEach(el => {
+      el.addEventListener("click", () => {
+        const cir = el.dataset.writeCir;
+        const q   = el.dataset.writeQ;
+        const v   = parseFloat(el.dataset.writeV);
+        if (cir && q && !isNaN(v)) this._writeValue(cir, q, v);
+      });
+    });
+    root.querySelectorAll("[data-number-input]").forEach(el => {
+      const send = () => {
+        const cir = el.dataset.writeCir;
+        const q   = el.dataset.writeQ;
+        const v   = parseFloat(el.value);
+        if (cir && q && !isNaN(v)) this._writeValue(cir, q, v);
+      };
+      el.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+      el.addEventListener("blur", send);
+    });
   }
 
   async _refreshStatus() {
@@ -767,7 +853,7 @@ tr:hover .acts{opacity:1}
         <td><code>${v.entity_type===COVER_TYPE?`▲${v.up} ▼${v.down}`:`@${v.circuit}?${v.query}`}</code></td>
         <td><span class="pill">${v.entity_type}</span></td>
         <td style="font-size:12px;color:var(--secondary-text-color)">${det}</td>
-        <td style="white-space:nowrap">${this._renderValueCell(v)}</td>
+        <td style="white-space:nowrap" data-vc="${ri}">${this._renderValueCell(v)}</td>
         <td style="white-space:nowrap;font-size:12px">${priIcon} (${priSec}s)</td>
         <td style="white-space:nowrap"><div class="acts">
           <button class="ib" data-edit="${ri}">✏️</button>
@@ -835,7 +921,9 @@ tr:hover .acts{opacity:1}
       const dnKey = `${v.name}_state_dn`;
       const isOpen   = data[upKey] ? !!parseInt(data[upKey]) : null;
       const isClosed = data[dnKey] ? !!parseInt(data[dnKey]) : null;
-      const stateIcon = isOpen ? "🔓" : isClosed ? "🔒" : "❓";
+      const movingUp = v.fb_up && !!parseInt(data[`${v.name}_fb_up`] ?? 0);
+      const movingDn = v.fb_dn && !!parseInt(data[`${v.name}_fb_dn`] ?? 0);
+      const stateIcon = movingUp ? "⬆" : movingDn ? "⬇" : isOpen ? "🔓" : isClosed ? "🔒" : "❓";
       return `<span style="font-size:12px">${stateIcon}</span>
         <button class="ib" data-write-cir="scd" data-write-q="${v.up}" data-write-v="${v.val_up||1}" title="Góra">▲</button>
         ${v.stop?`<button class="ib" data-write-cir="scd" data-write-q="${v.stop}" data-write-v="${v.val_stop||1}" title="Stop">■</button>`:""}
@@ -1051,6 +1139,33 @@ Zwiększ aby uniknąć chwilowego unavailable podczas re-auth (2-5s).">?</span><
         </details>
 
         <details style="margin-bottom:12px">
+          <summary style="cursor:pointer;font-weight:600;padding:8px 0">🛠 Ustawienia w Home Assistant</summary>
+          <div style="padding:8px 0 0 12px;color:var(--secondary-text-color)">
+            Ustawienia → Urządzenia i usługi → <b>Sterbox</b>:<br><br>
+            <b>⋮ → Zmień konfigurację</b> — nowy adres IP lub hasło. Połączenie jest sprawdzane przed zapisem,
+            zmienne, grupy i pozostałe ustawienia zostają bez zmian.<br>
+            <b>⚙️ Konfiguruj</b> — nazwa, interwały odpytywania, przerwa między paczkami.<br>
+            <b>⋮ → Pobierz diagnostykę</b> — plik ze stanem połączenia, licznikami błędów, autoryzacją
+            i aktualnymi wartościami (hasło jest ukryte). Przydaje się przy zgłaszaniu problemów.<br><br>
+            Zmienne zawsze edytujesz w tym panelu.
+          </div>
+        </details>
+
+        <details style="margin-bottom:12px">
+          <summary style="cursor:pointer;font-weight:600;padding:8px 0">⚡ Wartości na żywo i stan po restarcie</summary>
+          <div style="padding:8px 0 0 12px;color:var(--secondary-text-color)">
+            Kolumna <b>Wartość / Akcja</b> i kropka online/offline zmieniają się same, gdy tylko Sterbox
+            zwróci nową wartość — bez odświeżania strony. Pole, w którym właśnie piszesz, nie jest przerywane.<br><br>
+            Po restarcie HA:<br>
+            • <b>number</b> (@sca) pokazuje ostatnią wysłaną wartość — Sterbox nie udostępnia jej odczytu,<br>
+            • <b>switch</b> bez feedbacku pokazuje ostatni znany stan i ma dwa przyciski ON/OFF
+            (stan nie jest potwierdzany przez PLC),<br>
+            • <b>switch z feedbackiem</b> i odczyty biorą stan prosto ze Sterboxa.<br><br>
+            Usunięcie zmiennej w panelu usuwa też jej encję z Home Assistant.
+          </div>
+        </details>
+
+        <details style="margin-bottom:12px">
           <summary style="cursor:pointer;font-weight:600;padding:8px 0">❓ FAQ</summary>
           <div style="padding:8px 0 0 12px">
             <div style="margin-bottom:10px"><b>Encja staje się niedostępna co 1-2h</b><br>
@@ -1059,8 +1174,15 @@ Zwiększ aby uniknąć chwilowego unavailable podczas re-auth (2-5s).">?</span><
             <span style="color:var(--secondary-text-color)">Wymuś odświeżenie przeglądarki: Ctrl+Shift+R. Wersja JS jest cachowana.</span></div>
             <div style="margin-bottom:10px"><b>Roleta nie reaguje na Assist ("zamknij rolety")</b><br>
             <span style="color:var(--secondary-text-color)">Przypisz encję do obszaru w HA lub dodaj alias. Upewnij się że typ rolety to "blind" (Roleta).</span></div>
-            <div><b>Zmiana nazwy zmiennej tworzy nową encję</b><br>
+            <div style="margin-bottom:10px"><b>Zmiana nazwy zmiennej tworzy nową encję</b><br>
             <span style="color:var(--secondary-text-color)">Nie — unique_id jest oparty o circuit+query, nie nazwę. Zmiana nazwy to tylko zmiana friendly_name.</span></div>
+            <div style="margin-bottom:10px"><b>Które zmiany przeładowują integrację?</b><br>
+            <span style="color:var(--secondary-text-color)">Bez przeładowania (działa od razu): priorytet i grupa zmiennej, przerwa między paczkami, tolerancja błędów.<br>
+            Z jednym przeładowaniem (encje chwilowo niedostępne): dodanie/usunięcie zmiennej, zmiana obwodu, typu, jednostki, ikony lub krańcówek, a także nazwa, IP, hasło, interwały i re-auth urządzenia.</span></div>
+            <div style="margin-bottom:10px"><b>Kliknięcie w HA pokazuje błąd „Sterbox nie przyjął polecenia”</b><br>
+            <span style="color:var(--secondary-text-color)">Sterbox nie odpowiedział lub odrzucił zapis. Sprawdź połączenie (Urządzenie → Test połączenia) i nazwę obwodu zmiennej.</span></div>
+            <div><b>Nie widzę panelu Sterbox w menu</b><br>
+            <span style="color:var(--secondary-text-color)">Panel jest dostępny tylko dla administratorów HA — zawiera hasła i pozwala sterować wyjściami PLC.</span></div>
           </div>
         </details>
 
@@ -1569,14 +1691,7 @@ ${inUse} zmiennych trafi do "Bez grupy".`
         this.shadowRoot.querySelectorAll("[data-del]").forEach(el =>
           el.addEventListener("click", () => this._deleteVar(parseInt(el.dataset.del)))
         );
-        this.shadowRoot.querySelectorAll("[data-write-cir]").forEach(el => {
-          el.addEventListener("click", () => {
-            const cir = el.dataset.writeCir;
-            const q   = el.dataset.writeQ;
-            const v   = parseFloat(el.dataset.writeV);
-            if (cir && q && !isNaN(v)) this._writeValue(cir, q, v);
-          });
-        });
+        this._bindWriteButtons(tbl);
       } else {
         this._render();
       }
@@ -1591,27 +1706,8 @@ ${inUse} zmiennych trafi do "Bez grupy".`
       el.addEventListener("click", () => this._deleteVar(parseInt(el.dataset.del)))
     );
 
-    // Przyciski zapisu w tabeli
-    sr.querySelectorAll("[data-write-cir]").forEach(el => {
-      el.addEventListener("click", () => {
-        const cir = el.dataset.writeCir;
-        const q   = el.dataset.writeQ;
-        const v   = parseFloat(el.dataset.writeV);
-        if (cir && q && !isNaN(v)) this._writeValue(cir, q, v);
-      });
-    });
-
-    // Number input — wyślij po Enter lub blur
-    sr.querySelectorAll("[data-number-input]").forEach(el => {
-      const send = () => {
-        const cir = el.dataset.writeCir;
-        const q   = el.dataset.writeQ;
-        const v   = parseFloat(el.value);
-        if (cir && q && !isNaN(v)) this._writeValue(cir, q, v);
-      };
-      el.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
-      el.addEventListener("blur", send);
-    });
+    // Przyciski zapisu i pola liczbowe w tabeli
+    this._bindWriteButtons(sr);
 
     $("btn-save-dev")?.addEventListener("click", () => this._saveDevice());
     $("grp-add")?.addEventListener("click", () => this._addGroup());

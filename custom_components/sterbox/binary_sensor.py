@@ -3,7 +3,7 @@ from __future__ import annotations
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     CIRCUIT_GCD, CONF_HOST, CONF_NAME, CONF_VARS, DOMAIN,
     ENTITY_BINARY_SENSOR, VAR_CIRCUIT, VAR_DEVICE_CLASS,
@@ -12,11 +12,15 @@ from .const import (
 from .coordinator import SterboxCoordinator
 from .entity_base import SterboxEntity
 
+
+# Odczyt idzie przez coordinator — brak limitu równoległych aktualizacji
+PARALLEL_UPDATES = 0
+
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     config      = {**entry.data, **(entry.options or {})}
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     name        = config.get(CONF_NAME, entry.title)
     host        = config.get(CONF_HOST, "")
     entities = [

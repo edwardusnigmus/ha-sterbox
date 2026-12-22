@@ -6,9 +6,6 @@ on:
 
 permissions: {}
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 jobs:
   release:
     name: "Release"
@@ -17,19 +14,22 @@ jobs:
       contents: write
     steps:
       - name: "Checkout the repository"
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@v5
 
+      # ZIP tylko do ręcznej instalacji (HACS pobiera pliki bezpośrednio z taga).
+      # Zawiera pełną ścieżkę custom_components/sterbox/ — rozpakować w /config.
       - name: "Create ZIP with integration"
         shell: bash
         run: |
           mkdir -p dist
-          zip -r "dist/sterbox.zip" \
+          zip -r "dist/sterbox_${{ github.ref_name }}.zip" \
             custom_components/sterbox \
             hacs.json \
             README.md \
-            LICENSE
+            LICENSE \
+            -x "*/__pycache__/*"
 
-      - name: "Upload sterbox.zip to release"
+      - name: "Upload ZIP to release"
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/sterbox.zip
+          files: dist/sterbox_${{ github.ref_name }}.zip

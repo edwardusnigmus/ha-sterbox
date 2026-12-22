@@ -2,16 +2,45 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
+[![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
+
+## Co nowego w 1.1.0
+
+- **Panel na żywo** — wartości i stan online w panelu zmieniają się same, bez odświeżania strony i bez odpytywania backendu co 5 s.
+- **Zmień konfigurację** (Ustawienia → Sterbox → ⋮) — zmiana adresu IP lub hasła ze sprawdzeniem połączenia; zmienne i ustawienia zostają.
+- **Test połączenia przy dodawaniu** — Sterbox, który nie odpowiada, nie zostanie dodany z błędnym adresem.
+- **Stan po restarcie HA** — number pokazuje ostatnią wysłaną wartość, switch bez feedbacku ostatni znany stan.
+- **Bez „duchów”** — usunięcie zmiennej w panelu usuwa też jej encję z Home Assistant.
+- **Diagnostyka** — Ustawienia → Sterbox → ⋮ → Pobierz diagnostykę (hasło ukryte).
+- Roleta w panelu pokazuje ruch (⬆/⬇) z feedbacku otwierania/zamykania.
+- ⚙️ Konfiguruj zawiera teraz tylko nazwę i interwały; IP i hasło są w „Zmień konfigurację”.
+
+## Co nowego w 1.0.7
+
+- Poprawka: switch z feedbackiem pokazuje teraz rzeczywisty stan odczytany z PLC (wcześniej tylko stan „oczekiwany” po kliknięciu).
+- Poprawka: ten sam obwód @gcd użyty w kilku encjach (np. krańcówka rolety i osobny binary_sensor) zasila wszystkie te encje i jest odpytywany z najszybszym z ich priorytetów.
+- Nieudane polecenie (switch, przycisk, roleta, liczba) pokazuje w HA komunikat błędu zamiast cicho nic nie robić.
+- Roleta z krańcówkami pokazuje stan pewny — HA wyszarza np. „otwórz” przy otwartej rolecie.
+- Encje odświeżają stan tylko przy zmianie wartości — mniejsze obciążenie HA przy odpytywaniu co 1 s.
+- Hasło jest kodowane w adresie (znaki &, #, spacja działają) i maskowane w logach.
+- Kontrola potwierdzenia switcha działa w tle — wywołanie usługi kończy się od razu.
+- Kod dostosowany do aktualnych zaleceń Home Assistant (runtime_data, config_entry w coordinatorze, PARALLEL_UPDATES).
+
+## Co nowego w 1.0.6
+
+- Zapis z panelu przeładowuje integrację najwyżej raz, i tylko gdy to potrzebne. Priorytet, grupa, przerwa między paczkami i tolerancja błędów działają od razu, bez restartu encji.
+- Edycja przez ⚙️ (opcje integracji) nie resetuje już proaktywnego re-auth ani tolerancji błędów i sama przeładowuje integrację po zapisie.
+- Panel i jego API dostępne tylko dla administratorów HA (panel zawiera hasła i steruje wyjściami PLC).
+- Poprawione tłumaczenia formularzy (polski i angielski).
+- Poprawiona instalacja przez HACS (pliki pobierane bezpośrednio z wydania).
+- Wymagany Home Assistant 2025.8 lub nowszy.
 
 ## Co nowego w 1.0.5
 
 - Współdzielona sesja HTTP z Home Assistant (zamiast własnej) — mniej ryzyka wycieków połączeń
 - Blokada dodania tego samego Sterboxa dwa razy (unique_id po adresie IP)
 - Uporządkowany kod: usunięte duplikaty, scalone funkcje wersjonowania
-- Zaktualizowany opis konfiguracji (strings.json)
-[![HA Version](https://img.shields.io/badge/Home%20Assistant-2024.1.0+-blue.svg)](https://www.home-assistant.io)
-
-Natywna integracja sterownika PLC **Sterbox** dla Home Assistant.
+- Obsługa przekroczenia czasu odpowiedzi — krótkie przerwy nie powodują już niedostępności encji
 
 ## Funkcje
 
@@ -26,6 +55,7 @@ Natywna integracja sterownika PLC **Sterbox** dla Home Assistant.
 - Proaktywne odświeżanie sesji HTTP (zapobiega wygasaniu sesji)
 - Tolerancja błędów — encje nie stają się niedostępne przy krótkich przerwach
 - Hasło opcjonalne — Sterboxy bez autoryzacji działają od razu
+- Wartości na żywo w panelu, zmiana IP/hasła z poziomu HA, diagnostyka
 - Obsługa wielu instancji Sterboxa
 
 ## Instalacja przez HACS
@@ -37,7 +67,9 @@ Natywna integracja sterownika PLC **Sterbox** dla Home Assistant.
 
 ## Instalacja ręczna
 
-Skopiuj katalog `custom_components/sterbox/` do `/config/custom_components/` i zrestartuj HA.
+Pobierz `sterbox_vX.Y.Z.zip` z [wydań](https://github.com/edwardusnigmus/ha-sterbox/releases), rozpakuj w katalogu `/config` (archiwum zawiera ścieżkę `custom_components/sterbox/`) i zrestartuj HA.
+
+Panel boczny **Sterbox** jest widoczny tylko dla administratorów.
 
 ## Konfiguracja
 
@@ -77,7 +109,7 @@ Każda zmienna ma przypisany priorytet:
 
 ## Wymagania
 
-- Home Assistant 2024.1.0+
+- Home Assistant 2025.8+
 - Sterbox z dostępem HTTP w sieci lokalnej
 
 ## Autor

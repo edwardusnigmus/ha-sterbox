@@ -9,9 +9,11 @@ import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import STATE_ON
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     CIRCUIT_GCD, CIRCUIT_SCD,
@@ -26,11 +28,15 @@ from .entity_base import SterboxEntity
 _LOGGER = logging.getLogger(__name__)
 
 
+
+# Polecenia zapisu wysyłane do Sterboxa pojedynczo
+PARALLEL_UPDATES = 1
+
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     config      = {**entry.data, **(entry.options or {})}
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     name        = config.get(CONF_NAME, entry.title)
     host        = config.get(CONF_HOST, "")
     entities    = []
@@ -50,7 +56,7 @@ async def async_setup_entry(
 # Switch zwykły — stan lokalny, brak potwierdzenia
 # ─────────────────────────────────────────────────────────────────────────────
 
-class SterboxSwitch(SterboxEntity, SwitchEntity):
+class SterboxSwitch(SterboxEntity, SwitchEntity, RestoreEntity):
     """
     Switch zwykły.
     Stan trzymany lokalnie — nie czyta @gcd.
@@ -61,20 +67,29 @@ class SterboxSwitch(SterboxEntity, SwitchEntity):
         super().__init__(coordinator, var, instance_name, host, entry_id)
         self._query  = var[VAR_QUERY]
         self._is_on  = False
+        # Stan nie jest odczytywany z PLC — HA zaznacza to w UI (dwa przyciski
+        # zamiast przełącznika), żeby zawsze dało się wysłać ON i OFF.
+        self._attr_assumed_state = True
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # Po restarcie HA: ostatni znany stan zamiast zawsze „wyłączony”
+        if (last := await self.async_get_last_state()) is not None:
+            self._is_on = last.state == STATE_ON
 
     @property
     def is_on(self) -> bool:
         return self._is_on
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if await self.coordinator.async_write_value(CIRCUIT_SCD, self._query, 1):
-            self._is_on = True
-            self.async_write_ha_state()
+        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._query, 1)
+        self._is_on = True
+        self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        if await self.coordinator.async_write_value(CIRCUIT_SCD, self._query, 0):
-            self._is_on = False
-            self.async_write_ha_state()
+        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._query, 0)
+        self._is_on = False
+        self.async_write_ha_state()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -107,7 +122,8 @@ class SterboxSwitchFeedback(SterboxEntity, SwitchEntity):
         Jeśli brak danych z @gcd — użyj stanu oczekiwanego (optymistyczny).
         """
         if self._feedback_query and self.coordinator.data:
-            val = self.coordinator.data.get(self._feedback_query)
+            # Coordinator zapisuje odczyt @gcd pod nazwą tej zmiennej
+            val = self.coordinator.data.get(self._var_name)
             if val is not None:
                 self._pending_state = None  # potwierdzono — wyczyść oczekiwany
                 return bool(int(val))
@@ -126,20 +142,25 @@ class SterboxSwitchFeedback(SterboxEntity, SwitchEntity):
 
     async def _send_command(self, value: int, expected: bool) -> None:
         """Wyślij komendę i sprawdź potwierdzenie po timeout."""
-        if not await self.coordinator.async_write_value(CIRCUIT_SCD, self._query, value):
-            return
+        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._query, value)
 
         # Ustaw stan oczekiwany — widoczny zanim coordinator odświeży @gcd
         self._pending_state = expected
         self.async_write_ha_state()
 
-        # Jeśli mamy feedback — sprawdź po timeout
+        # Kontrola potwierdzenia w tle — wywołanie usługi kończy się od razu
         if self._feedback_query and self._feedback_timeout > 0:
-            await asyncio.sleep(self._feedback_timeout)
-            actual = self.coordinator.data.get(self._feedback_query) if self.coordinator.data else None
-            if actual is not None and bool(int(actual)) != expected:
-                _LOGGER.warning(
-                    "[%s] Switch %s: expected %s but @gcd?%s = %s after %.1fs",
-                    self.coordinator.host, self._var_name,
-                    expected, self._feedback_query, actual, self._feedback_timeout
-                )
+            self.hass.async_create_background_task(
+                self._check_feedback(expected),
+                name=f"sterbox_feedback_{self._var_name}",
+            )
+
+    async def _check_feedback(self, expected: bool) -> None:
+        await asyncio.sleep(self._feedback_timeout)
+        actual = self.coordinator.data.get(self._var_name) if self.coordinator.data else None
+        if actual is not None and bool(int(actual)) != expected:
+            _LOGGER.warning(
+                "[%s] Switch %s: expected %s but @gcd?%s = %s after %.1fs",
+                self.coordinator.host, self._var_name,
+                expected, self._feedback_query, actual, self._feedback_timeout
+            )

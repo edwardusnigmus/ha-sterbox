@@ -126,3 +126,6 @@ CONF_INTERVAL_LOW    = "interval_low"
 DEFAULT_INTERVAL_HIGH   = 1
 DEFAULT_INTERVAL_MEDIUM = 5
 DEFAULT_INTERVAL_LOW    = 10
+
+# Sygnał wysyłany po każdej zmianie danych/stanu coordinatora (panel na żywo)
+SIGNAL_LIVE_UPDATE = f"{DOMAIN}_live_update"

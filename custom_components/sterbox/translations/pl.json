@@ -1,0 +1,68 @@
+{
+  "title": "Sterbox",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Dodaj Sterbox",
+        "description": "Zmiennymi zarządzasz w panelu bocznym Sterbox po dodaniu integracji.",
+        "data": {
+          "name": "Nazwa",
+          "host": "Adres IP",
+          "password": "Hasło autoryzacji",
+          "interval_high": "Interwał wysoki (s)",
+          "interval_medium": "Interwał średni (s)",
+          "interval_low": "Interwał niski (s)",
+          "rest_delay": "Przerwa między paczkami (s)"
+        },
+        "data_description": {
+          "name": "Np. Dom, Garaż — nazwa urządzenia w HA.",
+          "host": "Np. 10.1.0.181",
+          "password": "Zostaw puste, jeśli Sterbox nie wymaga hasła.",
+          "interval_high": "Co ile sekund odpytywane są zmienne o priorytecie wysokim.",
+          "interval_medium": "Co ile sekund odpytywane są zmienne o priorytecie średnim.",
+          "interval_low": "Co ile sekund odpytywane są zmienne o priorytecie niskim.",
+          "rest_delay": "Pauza między zapytaniami HTTP przy więcej niż 35 zmiennych."
+        }
+      },
+      "reconfigure": {
+        "title": "Zmień adres IP lub hasło",
+        "description": "Zmienne, grupy i pozostałe ustawienia zostają bez zmian. Po zapisie integracja zostanie przeładowana.",
+        "data": {
+          "host": "Adres IP",
+          "password": "Hasło autoryzacji"
+        },
+        "data_description": {
+          "password": "Zostaw puste, jeśli Sterbox nie wymaga hasła."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Sterbox o tym adresie IP jest już dodany.",
+      "reconfigure_successful": "Konfiguracja została zmieniona."
+    },
+    "error": {
+      "cannot_connect": "Brak połączenia ze Sterboxem pod tym adresem. Sprawdź IP i czy sterownik jest w sieci.",
+      "invalid_auth": "Sterbox odrzucił hasło."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ustawienia urządzenia",
+        "description": "Adres IP i hasło zmienisz w „Zmień konfigurację”, zmienne w panelu bocznym Sterbox. Po zapisie integracja zostanie przeładowana.",
+        "data": {
+          "name": "Nazwa",
+          "interval_high": "Interwał wysoki (s)",
+          "interval_medium": "Interwał średni (s)",
+          "interval_low": "Interwał niski (s)",
+          "rest_delay": "Przerwa między paczkami (s)"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "write_failed": {
+      "message": "Sterbox {host} nie przyjął polecenia {command}. Sprawdź połączenie ze sterownikiem."
+    }
+  }
+}

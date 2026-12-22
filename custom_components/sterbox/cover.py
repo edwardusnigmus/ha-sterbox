@@ -10,7 +10,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -24,18 +24,22 @@ from .const import (
     VAR_ENTITY_TYPE, VAR_NAME,
 )
 from .coordinator import SterboxCoordinator
-from .entity_base import build_device_info, build_unique_id
+from .entity_base import build_device_info, var_unique_id
 
 _LOGGER = logging.getLogger(__name__)
 
 
+
+# Polecenia zapisu wysyłane do Sterboxa pojedynczo
+PARALLEL_UPDATES = 1
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     config      = {**entry.data, **(entry.options or {})}
-    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     name        = config.get(CONF_NAME, entry.title)
     host        = config.get(CONF_HOST, "")
     entities = [
@@ -49,7 +53,6 @@ async def async_setup_entry(
 
 class SterboxCover(CoordinatorEntity[SterboxCoordinator], CoverEntity):
     _attr_has_entity_name = True
-    _attr_assumed_state   = True  # Zawsze aktywne przyciski — stan może być opóźniony
 
     def __init__(
         self,
@@ -90,9 +93,13 @@ class SterboxCover(CoordinatorEntity[SterboxCoordinator], CoverEntity):
         dc_str = var_config.get(VAR_COVER_DEVICE_CLASS, "blind")
         self._attr_device_class = dc_map.get(dc_str, CoverDeviceClass.BLIND)
 
-        self._attr_unique_id   = build_unique_id(entry_id, CIRCUIT_SCD, self._up)
+        self._attr_unique_id   = var_unique_id(entry_id, var_config)
         self._attr_name        = self._name
         self._attr_device_info = build_device_info(entry_id, instance_name, host)
+
+        # Bez krańcówek stan jest zgadywany → przyciski zawsze aktywne.
+        # Z krańcówkami HA zna stan i np. wyszarza „otwórz” przy otwartej rolecie.
+        self._attr_assumed_state = not (self._state_up or self._state_dn)
 
         features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
         if self._stop_q:
@@ -156,20 +163,20 @@ class SterboxCover(CoordinatorEntity[SterboxCoordinator], CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         if not self._up:
             return
-        if await self.coordinator.async_write_value(CIRCUIT_SCD, self._up, self._val_up):
-            self._moving = "opening"
-            self.async_write_ha_state()
+        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._up, self._val_up)
+        self._moving = "opening"
+        self.async_write_ha_state()
 
     async def async_close_cover(self, **kwargs: Any) -> None:
         if not self._down:
             return
-        if await self.coordinator.async_write_value(CIRCUIT_SCD, self._down, self._val_down):
-            self._moving = "closing"
-            self.async_write_ha_state()
+        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._down, self._val_down)
+        self._moving = "closing"
+        self.async_write_ha_state()
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
         if not self._stop_q:
             return
-        if await self.coordinator.async_write_value(CIRCUIT_SCD, self._stop_q, self._val_stop):
-            self._moving = None
-            self.async_write_ha_state()
+        await self.coordinator.async_write_or_raise(CIRCUIT_SCD, self._stop_q, self._val_stop)
+        self._moving = None
+        self.async_write_ha_state()
