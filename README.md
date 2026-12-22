@@ -4,6 +4,14 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.5
+
+- **Poprawka: wartość `0` w rolecie.** `0` wybrane dla góry, dołu lub stopu zapisywało się i wysyłało jako `1`. Teraz `0`, `1` i `2` działają dokładnie tak, jak wybrano.
+- Tak samo naprawione: maksimum `0` w liczbie (zapisywało się jako `100`) i czas potwierdzenia `0` w przełączniku (zapisywał się jako 5 s; `0` wyłącza kontrolę).
+- Panel nie pozwala zapisać liczby, w której maksimum nie jest większe od minimum.
+
+Zapisane zmienne się nie zmieniają. Kto wcześniej wybrał `0`, musi otworzyć zmienną, wybrać `0` i zapisać ponownie.
+
 ## Co nowego w 1.1.4
 
 - **Poprawka: błąd odczytu nie zostawia starej wartości.** Gdy sterownik w 3 kolejnych odczytach zwróci `er`, puste pole albo tekst zamiast liczby, wartość jest usuwana. Czujnik staje się niedostępny, a roleta bez działającej krańcówki dolnej ma stan nieznany. Pozostałe encje działają dalej.
@@ -127,6 +135,14 @@ Roleta obsługuje cztery opcjonalne sygnały zwrotne z PLC:
 | Feedback zamykania | `@gcd` | Animacja ⬇ Zamykanie... podczas ruchu |
 
 Bez feedbacku — stan lokalny (kliknięcie przycisku). Z feedbackiem — stan w czasie rzeczywistym z PLC.
+
+Wartość wysyłana dla góry, dołu i stopu:
+
+| Wartość | Działanie | Kiedy używać |
+|---------|-----------|--------------|
+| `2` | zmienia stan wejścia na przeciwny | program daje impuls po każdej zmianie |
+| `1` | włącza zmienną | program sam ją potem zeruje |
+| `0` | wyłącza zmienną | np. STOP, gdy roleta jedzie, dopóki zmienna ma `1` |
 
 ### Priorytety odpytywania
 

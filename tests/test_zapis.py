@@ -96,3 +96,11 @@ async def test_panel_dostaje_informacje_o_braku_odpowiedzi(hass, hass_ws_client,
         {"ok": False, "unconfirmed": False, "expired": False},
     ]
     assert len(sim.writes) == 2
+
+
+async def test_stop_z_wartoscia_0(hass, sim):
+    """Jedna zmienna: 1 = góra, 0 = stop."""
+    await setup(hass, sim, [{**COVER, "stop": "r_up", "val_up": 1, "val_stop": 0}])
+    await call(hass, "cover", "open_cover", ROLETA)
+    await call(hass, "cover", "stop_cover", ROLETA)
+    assert sim.writes == [("r_up", "1"), ("r_up", "0")]
