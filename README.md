@@ -4,6 +4,13 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.6
+
+- **Poprawka: pole liczbowe w tabeli panelu nie wysyła niczego samo.** Wcześniej kliknięcie w pole i wyjście z niego wysyłało do sterownika minimum zakresu, a Enter mógł wysłać wartość dwa razy.
+- Wartość wychodzi tylko po naciśnięciu Enter lub ✓. Esc czyści pole.
+- Pole jest puste, dopóki nic nie wpiszesz. Po wysłaniu szary tekst pokazuje ostatnią wartość wysłaną z panelu.
+- Wartość spoza zakresu nie jest wysyłana, a panel pokazuje błąd.
+
 ## Co nowego w 1.1.5
 
 - **Poprawka: wartość `0` w rolecie.** `0` wybrane dla góry, dołu lub stopu zapisywało się i wysyłało jako `1`. Teraz `0`, `1` i `2` działają dokładnie tak, jak wybrano.

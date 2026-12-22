@@ -171,6 +171,9 @@ class SterboxPanel extends HTMLElement {
     this._filterDir = "all";
     this._loading   = false;
     this._error     = "";
+    this._numDrafts  = {};         // wpisane, niewysłane liczby
+    this._numLast    = {};         // ostatnio wysłane z tego panelu
+    this._numSending = new Set();
     this._initialized = false;
     this._testResult  = null;
     this._editGroupIdx = -1;  // -1=nie edytujemy, >=0=edytujemy grupę
@@ -299,7 +302,7 @@ class SterboxPanel extends HTMLElement {
       sr.querySelectorAll("[data-vc]").forEach(cell => {
         if (sr.activeElement && cell.contains(sr.activeElement)) return;
         const v = this._selected.vars[parseInt(cell.dataset.vc)];
-        if (!v) return;
+        if (!v || v.entity_type === "number") return;  // liczba nie ma odczytu na żywo
         const html = this._renderValueCell(v);
         if (cell.innerHTML !== html) {
           cell.innerHTML = html;
@@ -318,16 +321,43 @@ class SterboxPanel extends HTMLElement {
         if (cir && q && !isNaN(v)) this._writeValue(cir, q, v);
       });
     });
+    // Liczba: wysyłka tylko po Enter lub przycisku, nigdy po samym wyjściu z pola
     root.querySelectorAll("[data-number-input]").forEach(el => {
-      const send = () => {
-        const cir = el.dataset.writeCir;
-        const q   = el.dataset.writeQ;
-        const v   = parseFloat(el.value);
-        if (cir && q && !isNaN(v)) this._writeValue(cir, q, v);
-      };
-      el.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
-      el.addEventListener("blur", send);
+      const key = this._numKey(el.dataset.writeQ);
+      el.addEventListener("input", () => { this._numDrafts[key] = el.value; });
+      el.addEventListener("keydown", e => {
+        if (e.key === "Enter") { e.preventDefault(); this._sendNumber(el); }
+        if (e.key === "Escape") { delete this._numDrafts[key]; el.value = ""; }
+      });
     });
+    root.querySelectorAll("[data-number-send]").forEach(btn => {
+      btn.addEventListener("click", () => this._sendNumber(btn.parentElement.querySelector("[data-number-input]")));
+    });
+  }
+
+  _numKey(query) { return `${this._selected?.entry_id}|${query}`; }
+
+  async _sendNumber(el) {
+    const query = el.dataset.writeQ;
+    const key   = this._numKey(query);
+    const value = parseFloat(el.value);
+    if (Number.isNaN(value)) return;  // puste pole — nic nie wysyłaj
+    const min = parseFloat(el.min), max = parseFloat(el.max);
+    if (value < min || value > max) {
+      this._error = `Wartość ${value} jest poza zakresem ${el.min||"…"}–${el.max||"…"} — nic nie wysłano`;
+      this._render();
+      return;
+    }
+    if (this._numSending.has(key)) return;  // poprzednia wysyłka jeszcze trwa
+    this._numSending.add(key);
+    try {
+      await this._writeValue(el.dataset.writeCir, query, value, () => {
+        this._numLast[key] = value;
+        delete this._numDrafts[key];
+      });
+    } finally {
+      this._numSending.delete(key);
+    }
   }
 
   async _refreshStatus() {
@@ -968,10 +998,15 @@ tr:hover .acts{opacity:1}
 
     // ── Number ────────────────────────────────────────────────────────────
     if (et === "number") {
-      return `<input type="number" style="width:70px;padding:3px 6px;border:1px solid var(--divider-color);border-radius:4px;background:var(--secondary-background-color);color:var(--primary-text-color);font-size:12px"
-        min="${v.min??0}" max="${v.max??100}" step="${v.step??1}" value="${v.min??0}"
+      const key  = this._numKey(v.query);
+      const last = this._numLast[key];
+      return `<input type="number" style="width:80px;padding:3px 6px;border:1px solid var(--divider-color);border-radius:4px;background:var(--secondary-background-color);color:var(--primary-text-color);font-size:12px"
+        min="${v.min ?? (v.number_mode === "box" ? "" : 0)}" max="${v.max ?? (v.number_mode === "box" ? "" : 100)}" step="${v.step??1}"
+        value="${this._numDrafts[key] ?? ""}" placeholder="${last ?? "wartość"}"
+        title="${last === undefined ? "Wpisz wartość i naciśnij Enter lub ✓" : `Ostatnio wysłano z panelu: ${last}`}"
         data-write-cir="${v.circuit}" data-write-q="${v.query}"
-        data-number-input>`;
+        data-number-input>
+        <button class="ib" data-number-send title="Wyślij">✓</button>`;
     }
 
     return "";
@@ -1233,6 +1268,9 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             <div style="margin-bottom:10px"><b>Błąd „Sterbox nie odpowiedział na polecenie”</b><br>
             <span style="color:var(--secondary-text-color)">Polecenie zostało wysłane, ale sterownik zerwał połączenie lub nie odpowiedział w 10 s. Mogło się wykonać.
             Integracja nie wysyła go drugi raz, bo to byłby drugi impuls. Sprawdź stan urządzenia i dopiero wtedy ponów.</span></div>
+            <div style="margin-bottom:10px"><b>Jak wysłać liczbę z tabeli?</b><br>
+            <span style="color:var(--secondary-text-color)">Wpisz wartość i naciśnij <b>Enter</b> lub <b>✓</b>. Samo kliknięcie w pole i wyjście z niego nic nie wysyła. <b>Esc</b> czyści pole.
+            Szary tekst w polu to ostatnia wartość wysłana z tego panelu, a nie odczyt ze sterownika.</span></div>
             <div style="margin-bottom:10px"><b>W jakiej kolejności wychodzą polecenia?</b><br>
             <span style="color:var(--secondary-text-color)">Każdy sterownik dostaje polecenia pojedynczo. STOP idzie na początek kolejki i kasuje czekające ruchy tej samej rolety. Nowy ruch zastępuje starszy, jeszcze niewysłany.
             Światła i inne polecenia idą na zmianę z roletami. Polecenie, którego nie da się wysłać w 5 s, przepada z komunikatem błędu, więc roleta nie ruszy z opóźnieniem. STOP nie przepada.</span></div>
@@ -1650,13 +1688,15 @@ ${inUse} zmiennych trafi do "Bez grupy".`
     await this._saveGroups(groups, renameMap);
   }
 
-  async _writeValue(circuit, query, value) {
+  async _writeValue(circuit, query, value, onSent = null) {
+    this._error = "";
     try {
       const res = await this._hass.callWS({
         type:     "sterbox/write_value",
         entry_id: this._selected.entry_id,
         circuit, query, value,
       });
+      if (res.ok) onSent?.();
       if (res.unconfirmed) this._error = `Brak odpowiedzi na @${circuit}?${query}=${value} — polecenie mogło się wykonać, sprawdź przed ponowieniem`;
       else if (res.expired) this._error = `Polecenia @${circuit}?${query}=${value} nie udało się wysłać w 5 s — anulowane, nic nie wysłano`;
       else if (!res.ok) this._error = `Błąd zapisu @${circuit}?${query}=${value}`;
