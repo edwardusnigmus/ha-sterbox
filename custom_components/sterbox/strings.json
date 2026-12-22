@@ -63,6 +63,9 @@
   "exceptions": {
     "write_failed": {
       "message": "Sterbox {host} did not accept command {command}. Check the connection to the controller."
+    },
+    "write_unconfirmed": {
+      "message": "Sterbox {host} did not reply to command {command}. It may have been executed — check before trying again."
     }
   }
 }

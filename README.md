@@ -4,6 +4,11 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.2
+
+- **Poprawka: polecenie jest wysyłane tylko raz.** Gdy sterownik zerwał połączenie bez odpowiedzi, biblioteka HTTP sama powtarzała zapis, co mogło dać drugi impuls.
+- Brak odpowiedzi na polecenie ma osobny komunikat: polecenie mogło się wykonać, więc trzeba sprawdzić stan przed ponowieniem.
+
 ## Co nowego w 1.1.1
 
 - **Poprawka: zanik sterownika jest widoczny w HA.** Po ok. 30 s bez poprawnego odczytu encje stają się niedostępne. Wcześniej pokazywały ostatni znany stan bez końca.

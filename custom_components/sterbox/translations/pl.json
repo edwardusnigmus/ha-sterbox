@@ -63,6 +63,9 @@
   "exceptions": {
     "write_failed": {
       "message": "Sterbox {host} nie przyjął polecenia {command}. Sprawdź połączenie ze sterownikiem."
+    },
+    "write_unconfirmed": {
+      "message": "Sterbox {host} nie odpowiedział na polecenie {command}. Mogło się wykonać — sprawdź przed ponowieniem."
     }
   }
 }

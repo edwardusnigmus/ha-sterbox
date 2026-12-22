@@ -1186,6 +1186,9 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             Z jednym przeładowaniem (encje chwilowo niedostępne): dodanie/usunięcie zmiennej, zmiana obwodu, typu, jednostki, ikony lub krańcówek, a także nazwa, IP, hasło, interwały i re-auth urządzenia.</span></div>
             <div style="margin-bottom:10px"><b>Kliknięcie w HA pokazuje błąd „Sterbox nie przyjął polecenia”</b><br>
             <span style="color:var(--secondary-text-color)">Sterbox nie odpowiedział lub odrzucił zapis. Sprawdź połączenie (Urządzenie → Test połączenia) i nazwę obwodu zmiennej.</span></div>
+            <div style="margin-bottom:10px"><b>Błąd „Sterbox nie odpowiedział na polecenie”</b><br>
+            <span style="color:var(--secondary-text-color)">Polecenie zostało wysłane, ale sterownik zerwał połączenie lub nie odpowiedział w 10 s. Mogło się wykonać.
+            Integracja nie wysyła go drugi raz, bo to byłby drugi impuls. Sprawdź stan urządzenia i dopiero wtedy ponów.</span></div>
             <div><b>Nie widzę panelu Sterbox w menu</b><br>
             <span style="color:var(--secondary-text-color)">Panel jest dostępny tylko dla administratorów HA — zawiera hasła i pozwala sterować wyjściami PLC.</span></div>
           </div>
@@ -1605,7 +1608,8 @@ ${inUse} zmiennych trafi do "Bez grupy".`
         entry_id: this._selected.entry_id,
         circuit, query, value,
       });
-      if (!res.ok) this._error = `Błąd zapisu @${circuit}?${query}=${value}`;
+      if (res.unconfirmed) this._error = `Brak odpowiedzi na @${circuit}?${query}=${value} — polecenie mogło się wykonać, sprawdź przed ponowieniem`;
+      else if (!res.ok) this._error = `Błąd zapisu @${circuit}?${query}=${value}`;
     } catch(e) {
       this._error = "Błąd zapisu: " + e.message;
     }
