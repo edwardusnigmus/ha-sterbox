@@ -20,7 +20,7 @@ async function openPanel(vars, writeResult = { ok: true }) {
   const calls = [];
   const instance = {
     entry_id: "e", title: "S", name: "S", state: "loaded", online: true, host: "h",
-    vars, groups: [], current_data: {}, read_errors: {}, auth_stats: {}, version: "0",
+    vars, groups: [], rev: "r1", current_data: {}, read_errors: {}, auth_stats: {}, version: "0",
   };
   const panel = window.document.createElement("sterbox-panel");
   window.document.body.append(panel);
@@ -29,14 +29,22 @@ async function openPanel(vars, writeResult = { ok: true }) {
     callWS: async msg => {
       calls.push(msg);
       if (msg.type === "sterbox/get_instances") return { instances: [structuredClone(instance)] };
-      return msg.type === "sterbox/write_value" ? writeResult : { success: true };
+      if (msg.type === "sterbox/write_value") return writeResult;
+      // Zachowanie integracji: zapis tylko z aktualnej listy
+      if (msg.type === "sterbox/update_vars" || msg.type === "sterbox/update_groups") {
+        if (msg.rev !== instance.rev) throw { code: "stale", message: "stara lista" };
+        if (msg.vars) instance.vars = structuredClone(msg.vars);
+        if (msg.groups) instance.groups = [...msg.groups];
+        instance.rev += "+";
+      }
+      return { success: true, reloaded: false };
     },
     connection: { subscribeMessage: async callback => { live = callback; return () => {}; } },
   };
   await tick();
   return {
-    window, panel, root: panel.shadowRoot, tick,
-    live: data => live({ entry_id: "e", online: true, current_data: data, read_errors: {}, auth_stats: {} }),
+    window, calls, instance, panel, root: panel.shadowRoot, tick,
+    live: data => live({ entry_id: "e", online: true, current_data: data, read_errors: {}, auth_stats: {}, rev: instance.rev }),
     writes: () => calls.filter(c => c.type === "sterbox/write_value").map(c => [c.query, c.value]),
   };
 }

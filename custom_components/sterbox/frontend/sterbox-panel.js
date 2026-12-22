@@ -290,6 +290,16 @@ class SterboxPanel extends HTMLElement {
     }
     if (this._loading) return;
 
+    // Lista zmieniona w innej karcie. Przy otwartym formularzu wczyta ją dopiero zapis.
+    if (ev.rev && this._selected?.entry_id === ev.entry_id && ev.rev !== this._selected.rev
+        && !this._editVar && this._editGroupIdx < 0) {
+      if (!this._syncing) {
+        this._syncing = true;
+        this._load().finally(() => { this._syncing = false; });
+      }
+      return;
+    }
+
     const sr = this.shadowRoot;
     const typing = sr.activeElement && ["INPUT","SELECT","TEXTAREA"].includes(sr.activeElement.tagName);
     // Pełne odświeżenie tylko gdy nikt nie edytuje (żeby nie zgubić wpisywanego tekstu)
@@ -402,9 +412,30 @@ class SterboxPanel extends HTMLElement {
         this._selected = null;
       }
       this._error = "";
+      this._relinkEdit();
     } catch(e) {
       this._error = "Błąd ładowania: " + e.message;
     }
+    this._render();
+  }
+
+  /** Po wczytaniu listy edytowana zmienna może mieć inny numer albo już jej nie być. */
+  _relinkEdit() {
+    if (!this._editVar || this._editIdx < 0) return;
+    this._editIdx = (this._selected?.vars || []).findIndex(v => v.name === this._editName);
+    if (this._editIdx < 0)
+      this._error = `Zmienna „${this._editName}” została usunięta lub przemianowana w innej karcie. „Zapisz” doda ją jako nową.`;
+  }
+
+  /** Zapis ze starej listy: wczytaj aktualną, zostaw wypełniony formularz. */
+  async _reloadStale(draft = null) {
+    this._loading = false;
+    this._editGroupIdx = -1;
+    if (draft) { this._editVar = draft.editVar; this._editIdx = draft.editIdx; }
+    await this._load();
+    const info = "Lista zmiennych zmieniła się w innej karcie lub oknie. Nic nie zapisano, wczytano aktualną listę. "
+      + (draft ? "Sprawdź formularz i zapisz ponownie." : "Powtórz zmianę.");
+    this._error = this._error ? `${info} ${this._error}` : info;
     this._render();
   }
 
@@ -432,8 +463,9 @@ class SterboxPanel extends HTMLElement {
   }
 
   _startEdit(idx) {
-    this._editVar = { ...this._selected.vars[idx] };
-    this._editIdx = idx;
+    this._editVar  = { ...this._selected.vars[idx] };
+    this._editIdx  = idx;
+    this._editName = this._editVar.name;
     this._render();
   }
 
@@ -558,6 +590,7 @@ class SterboxPanel extends HTMLElement {
   }
 
   async _saveVars(vars) {
+    const draft = this._editVar ? { editVar: this._editVar, editIdx: this._editIdx } : null;
     this._loading = true;
     this._editVar = null;
     this._editIdx = -1;
@@ -566,16 +599,18 @@ class SterboxPanel extends HTMLElement {
       const res = await this._hass.callWS({
         type:     "sterbox/update_vars",
         entry_id: this._selected.entry_id,
+        rev:      this._selected.rev,
         vars,
       });
       if (res.reloaded) {
         await this._waitAndReload();
       } else {
-        this._selected.vars = vars;
         this._loading = false;
         await this._load();
       }
     } catch(e) {
+      if (e.code === "stale") { await this._reloadStale(draft); return; }
+      if (draft) { this._editVar = draft.editVar; this._editIdx = draft.editIdx; }
       this._error   = "Błąd zapisu: " + e.message;
       this._loading = false;
       this._render();
@@ -1257,6 +1292,9 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             <span style="color:var(--secondary-text-color)">Po ok. 30 s bez poprawnego odczytu wszystkie encje tego sterownika stają się niedostępne, a panel nie pokazuje starych wartości.
             Integracja próbuje połączyć się co 5 s (po nieudanych logowaniach rzadziej, do 5 minut) i po pierwszym poprawnym odczycie encje wracają same. Krótsze przerwy nie są widoczne.<br>
             Sterownik bez żadnej zmiennej odczytu nie jest sprawdzany — jego encje zostają dostępne.</span></div>
+            <div style="margin-bottom:10px"><b>„Lista zmiennych zmieniła się w innej karcie lub oknie”</b><br>
+            <span style="color:var(--secondary-text-color)">Ktoś zapisał zmienne po tym, jak otwarto tę stronę. Zapis ze starej listy skasowałby tamte zmiany, więc został wstrzymany.
+            Panel wczytuje aktualną listę, a wypełniony formularz zostaje otwarty — sprawdź go i zapisz ponownie. Karta bez otwartego formularza odświeża się sama.</span></div>
             <div style="margin-bottom:10px"><b>Panel nie odświeża się po zmianie</b><br>
             <span style="color:var(--secondary-text-color)">Wymuś odświeżenie przeglądarki: Ctrl+Shift+R. Wersja JS jest cachowana.</span></div>
             <div style="margin-bottom:10px"><b>Roleta nie reaguje na Assist ("zamknij rolety")</b><br>
@@ -1623,27 +1661,19 @@ nie zmienił się po N sekundach.">?</span></label>
     }
 
     try {
-      // Krok 1 — zapisz grupy
+      // Grupy i przypisania zmiennych w jednym zapisie
       await this._hass.callWS({
         type:     "sterbox/update_groups",
         entry_id: this._selected.entry_id,
+        rev:      this._selected.rev,
         groups,
+        vars:     updatedVars,
       });
-      this._selected.groups = groups;
-
-      // Krok 2 — jeśli zmienily się przypisania zmiennych, zaktualizuj vars osobno
-      const varsChanged = JSON.stringify(updatedVars) !== JSON.stringify(this._selected.vars||[]);
-      if (varsChanged) {
-        await this._hass.callWS({
-          type:     "sterbox/update_vars",
-          entry_id: this._selected.entry_id,
-          vars:     updatedVars,
-        });
-        this._selected.vars = updatedVars;
-        // Poczekaj na reload jeśli był potrzebny
-        await new Promise(r => setTimeout(r, 500));
-      }
+      this._editGroupIdx = -1;
+      await this._load();
+      return;
     } catch(e) {
+      if (e.code === "stale") { await this._reloadStale(); return; }
       this._error = "Błąd zapisu grup: " + e.message;
     }
     this._editGroupIdx = -1;

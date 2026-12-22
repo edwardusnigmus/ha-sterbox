@@ -4,6 +4,15 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.9
+
+- **Poprawka: druga karta panelu nie kasuje zmiennych.** Zapis zrobiony ze starej listy jest odrzucany, panel wczytuje aktualną listę, a wypełniony formularz zostaje do ponownego zapisu. Dotyczy zmiennych, grup i importu.
+- Okna ⚙️ i „Zmień konfigurację” nie przywracają listy zmiennych z chwili ich otwarcia.
+- Zmiana zapisana w jednej karcie pojawia się od razu w pozostałych, o ile nie ma w nich otwartego formularza.
+- Grupy i przypisane do nich zmienne zapisują się razem.
+
+Po aktualizacji odśwież otwarte karty panelu. Stara karta nie zapisze zmian w zmiennych.
+
 ## Co nowego w 1.1.8
 
 - **Poprawka: złe hasło nie zasypuje sterownika logowaniami.** Po trzech nieskutecznych próbach przerwy rosną do 5 minut. Zakładka Status pokazuje wtedy „brak danych po zalogowaniu — sprawdź hasło”.
