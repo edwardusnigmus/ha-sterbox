@@ -29,6 +29,8 @@ async def async_get_config_entry_diagnostics(
             "password_set":         bool(coordinator.password),
             "last_update_success":  coordinator.last_update_success,
             "consecutive_failures": coordinator._consecutive_failures,
+            "offline":              coordinator._offline,
+            "offline_after_s":      coordinator.offline_after,
             "failure_threshold":    coordinator._failure_threshold,
             "rest_delay":           coordinator._rest_delay,
             "reauth_interval_min":  coordinator._reauth_interval,

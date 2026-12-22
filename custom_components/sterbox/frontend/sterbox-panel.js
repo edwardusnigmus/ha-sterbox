@@ -988,9 +988,10 @@ Zwiększ do 0.2-0.5 jeśli Sterbox jest niestabilny
 przy dużej liczbie zmiennych (>35).">?</span></label>
           <input type="number" id="d-rd" value="${s.rest_delay||0.1}" min="0" max="5" step="0.1">
         </div>
-        <div class="field"><label>Tolerancja błędów (cykle) <span class="tip" data-tip="Ile kolejnych nieudanych odczytów zanim encje staną się niedostępne.
-3 = przy interval 1s encje unavailable po ~3s przerwy.
-Zwiększ aby uniknąć chwilowego unavailable podczas re-auth (2-5s).">?</span></label>
+        <div class="field"><label>Tolerancja błędów (cykle) <span class="tip" data-tip="Encje stają się niedostępne po 30 s bez poprawnego odczytu.
+Większa tolerancja wydłuża ten czas:
+liczba cykli × interwał wysoki, gdy wychodzi więcej niż 30 s.
+Np. 30 cykli × 2 s = 60 s.">?</span></label>
           <input type="number" id="d-ft" value="${s.failure_threshold??3}" min="1" max="30" step="1">
         </div>
         <div style="font-size:12px;color:var(--secondary-text-color);margin-top:8px">
@@ -1134,7 +1135,7 @@ Zwiększ aby uniknąć chwilowego unavailable podczas re-auth (2-5s).">?</span><
             Zwiększ do 0.2-0.5s jeśli Sterbox jest niestabilny.<br><br>
             <b>Proaktywny re-auth:</b> co N minut odświeża sesję zanim Sterbox ją zerwie.
             Ustaw mniej niż timeout sesji Sterboxa (zwykle ~60 min).<br><br>
-            Re-auth zawsze następuje automatycznie po błędzie — encje wracają po ~2 sekundach.
+            Re-auth zawsze następuje automatycznie po błędzie — zwykle bez widocznej przerwy w encjach.
           </div>
         </details>
 
@@ -1170,6 +1171,10 @@ Zwiększ aby uniknąć chwilowego unavailable podczas re-auth (2-5s).">?</span><
           <div style="padding:8px 0 0 12px">
             <div style="margin-bottom:10px"><b>Encja staje się niedostępna co 1-2h</b><br>
             <span style="color:var(--secondary-text-color)">Sesja Sterboxa wygasła. Włącz proaktywny re-auth (45 min) w ustawieniach urządzenia.</span></div>
+            <div style="margin-bottom:10px"><b>Co się dzieje, gdy Sterbox przestaje odpowiadać?</b><br>
+            <span style="color:var(--secondary-text-color)">Po ok. 30 s bez poprawnego odczytu wszystkie encje tego sterownika stają się niedostępne, a panel nie pokazuje starych wartości.
+            Integracja próbuje połączyć się co 5 s i po pierwszym poprawnym odczycie encje wracają same. Krótsze przerwy nie są widoczne.<br>
+            Sterownik bez żadnej zmiennej odczytu nie jest sprawdzany — jego encje zostają dostępne.</span></div>
             <div style="margin-bottom:10px"><b>Panel nie odświeża się po zmianie</b><br>
             <span style="color:var(--secondary-text-color)">Wymuś odświeżenie przeglądarki: Ctrl+Shift+R. Wersja JS jest cachowana.</span></div>
             <div style="margin-bottom:10px"><b>Roleta nie reaguje na Assist ("zamknij rolety")</b><br>

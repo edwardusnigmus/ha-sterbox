@@ -4,6 +4,16 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.1
+
+- **Poprawka: zanik sterownika jest widoczny w HA.** Po ok. 30 s bez poprawnego odczytu encje stają się niedostępne. Wcześniej pokazywały ostatni znany stan bez końca.
+- Po pierwszym poprawnym odczycie encje wracają same, z wartościami odczytanymi od nowa.
+- Awaria sterownika nie blokuje już integracji serią 5 logowań. Kolejna próba następuje po kilku sekundach.
+- Panel nie pokazuje starych wartości sterownika, który nie odpowiada.
+- Seria błędów połączenia daje jedno ostrzeżenie w logu zamiast wpisu przy każdej próbie.
+
+Gdy encje są niedostępne, przyciski rolet i przełączników w HA nie działają. Sterownik bez żadnej zmiennej odczytu nie jest sprawdzany.
+
 ## Co nowego w 1.1.0
 
 - **Panel na żywo** — wartości i stan online w panelu zmieniają się same, bez odświeżania strony i bez odpytywania backendu co 5 s.
@@ -53,7 +63,7 @@
 - Grupowanie zmiennych w panelu
 - Import/Export konfiguracji JSON
 - Proaktywne odświeżanie sesji HTTP (zapobiega wygasaniu sesji)
-- Tolerancja błędów — encje nie stają się niedostępne przy krótkich przerwach
+- Tolerancja błędów — encje nie stają się niedostępne przy przerwach krótszych niż ok. 30 s
 - Hasło opcjonalne — Sterboxy bez autoryzacji działają od razu
 - Wartości na żywo w panelu, zmiana IP/hasła z poziomu HA, diagnostyka
 - Obsługa wielu instancji Sterboxa

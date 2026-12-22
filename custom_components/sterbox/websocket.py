@@ -66,6 +66,8 @@ def _get_current_data(hass: HomeAssistant, entry_id: str) -> dict:
     coordinator = _coordinator(hass, entry_id)
     if coordinator is None or coordinator.data is None:
         return {}
+    if not coordinator.last_update_success:
+        return {}  # sterownik nie odpowiada — panel nie pokazuje starych wartości
     return dict(coordinator.data)
 
 

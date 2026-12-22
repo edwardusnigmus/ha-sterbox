@@ -9,7 +9,7 @@ from homeassistant.components.cover import (
     CoverDeviceClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -157,6 +157,13 @@ class SterboxCover(CoordinatorEntity[SterboxCoordinator], CoverEntity):
     @property
     def available(self) -> bool:
         return self.coordinator.last_update_success
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        # Po zaniku sterownika nie wiadomo, czy roleta nadal jedzie
+        if not self.coordinator.last_update_success:
+            self._moving = None
+        super()._handle_coordinator_update()
 
     # ── Sterowanie ────────────────────────────────────────────────────────────
 
