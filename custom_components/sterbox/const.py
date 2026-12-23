@@ -13,6 +13,7 @@ DEFAULT_FAILURE_THRESHOLD = 3  # domyślnie 3 cykle
 CONF_VARS     = "vars"
 
 # Pola pojedynczej zmiennej
+VAR_ID           = "id"        # stały numer zmiennej, podstawa unique_id encji
 VAR_NAME         = "name"
 VAR_CIRCUIT      = "circuit"
 VAR_QUERY        = "query"

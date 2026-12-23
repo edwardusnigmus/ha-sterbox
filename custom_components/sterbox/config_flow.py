@@ -64,7 +64,7 @@ def _device_schema(defaults: dict | None = None) -> vol.Schema:
 class SterboxConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Dane urządzenia. Zmienne dodaje się przez panel boczny."""
 
-    VERSION = 1
+    VERSION = 2  # 2: stałe numery zmiennych (1.2.0)
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
