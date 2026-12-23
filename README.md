@@ -4,6 +4,17 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.2.0
+
+**Przed aktualizacją zrób kopię zapasową Home Assistant.** Powrót do 1.1.x wymaga jej przywrócenia: starsza wersja nie uruchomi sterowników zapisanych przez 1.2.0.
+
+- **Stałe identyfikatory zmiennych.** Encja nie zależy już od nazwy zmiennej w sterowniku. Zmiana zmiennej, np. „góra” w rolecie, zachowuje encję, historię, obszar i automatyzacje.
+- Przejście następuje samo przy pierwszym starcie. entity_id istniejących encji się nie zmieniają.
+- Import „Zastąp” rozpoznaje istniejące zmienne po numerze, nazwie i obwodzie, więc przywrócenie kopii nie kasuje encji.
+- Po zmianie typu zmiennej, np. switch na przycisk, stara encja jest usuwana.
+- Sterownik dodany w starszej wersji dostaje identyfikator (adres IP), więc nie da się go dodać drugi raz.
+- Dwie zmienne o tym samym obwodzie tworzą dwie encje. Wcześniej druga była pomijana.
+
 ## Co nowego w 1.1.12
 
 - **Czas ruchu rolety.** Bez sygnałów feedback HA pokazuje otwieranie lub zamykanie najwyżej przez podany czas (domyślnie 60 s). Wcześniej po zatrzymaniu przyciskiem na ścianie pokazywał ruch bez końca.

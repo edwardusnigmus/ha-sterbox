@@ -423,9 +423,10 @@ class SterboxPanel extends HTMLElement {
   /** Po wczytaniu listy edytowana zmienna może mieć inny numer albo już jej nie być. */
   _relinkEdit() {
     if (!this._editVar || this._editIdx < 0) return;
-    this._editIdx = (this._selected?.vars || []).findIndex(v => v.name === this._editName);
+    this._editIdx = (this._selected?.vars || []).findIndex(
+      v => this._editVar.id ? v.id === this._editVar.id : v.name === this._editName);
     if (this._editIdx < 0)
-      this._error = `Zmienna „${this._editName}” została usunięta lub przemianowana w innej karcie. „Zapisz” doda ją jako nową.`;
+      this._error = `Zmienna „${this._editName}” została usunięta w innej karcie. „Zapisz” doda ją jako nową.`;
   }
 
   /** Zapis ze starej listy: wczytaj aktualną, zostaw wypełniony formularz. */
@@ -484,7 +485,13 @@ class SterboxPanel extends HTMLElement {
     await this._saveVars(vars);
   }
 
+  /** Dane z formularza; stały numer zmiennej (id) przechodzi bez zmian. */
   _buildVar() {
+    const built = this._buildFields();
+    return built && this._editVar.id ? { id: this._editVar.id, ...built } : built;
+  }
+
+  _buildFields() {
     const v = this._editVar;
     // Zachowaj priority i group we wszystkich typach
     const _priority = v.priority || "high";
@@ -1314,8 +1321,9 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
             <span style="color:var(--secondary-text-color)">Wymuś odświeżenie przeglądarki: Ctrl+Shift+R. Wersja JS jest cachowana.</span></div>
             <div style="margin-bottom:10px"><b>Roleta nie reaguje na Assist ("zamknij rolety")</b><br>
             <span style="color:var(--secondary-text-color)">Przypisz encję do obszaru w HA lub dodaj alias. Upewnij się że typ rolety to "blind" (Roleta).</span></div>
-            <div style="margin-bottom:10px"><b>Zmiana nazwy zmiennej tworzy nową encję</b><br>
-            <span style="color:var(--secondary-text-color)">Nie — unique_id jest oparty o circuit+query, nie nazwę. Zmiana nazwy to tylko zmiana friendly_name.</span></div>
+            <div style="margin-bottom:10px"><b>Co zmienić bez utraty encji?</b><br>
+            <span style="color:var(--secondary-text-color)">Nazwę, zmienne sterownika (np. „góra”), krańcówki, IP i nazwę sterownika. Encja, historia i automatyzacje zostają, a entity_id się nie zmienia.<br>
+            Nowa encja powstaje po zmianie typu lub obwodu na inny rodzaj encji (np. switch → przycisk, @gcd → @gca) oraz po usunięciu i ponownym dodaniu zmiennej lub sterownika. Import „Zastąp” rozpoznaje istniejące zmienne, więc przywrócenie kopii nie kasuje encji.</span></div>
             <div style="margin-bottom:10px"><b>Które zmiany przeładowują integrację?</b><br>
             <span style="color:var(--secondary-text-color)">Bez przeładowania (działa od razu): priorytet i grupa zmiennej, przerwa między paczkami, tolerancja błędów.<br>
             Z jednym przeładowaniem (encje chwilowo niedostępne): dodanie/usunięcie zmiennej, zmiana obwodu, typu, jednostki, ikony lub krańcówek, a także nazwa, IP, hasło, interwały i re-auth urządzenia.</span></div>
@@ -1790,14 +1798,15 @@ ${inUse} zmiennych trafi do "Bez grupy".`
       const mode = confirm(
         `Importuj ${data.vars.length} zmiennych z "${data.name || "pliku"}"?\n\n` +
         `OK = Zastąp wszystkie obecne zmienne\n` +
-        `Anuluj = Dołącz do istniejących (pomija duplikaty nazw)`
+        `Anuluj = Dołącz do istniejących (pomija już istniejące)`
       );
       let newVars;
       if (mode) {
         newVars = data.vars;
       } else {
         const existing = new Set((this._selected?.vars||[]).map(v=>v.name));
-        const toAdd    = data.vars.filter(v => !existing.has(v.name));
+        const ids      = new Set((this._selected?.vars||[]).map(v=>v.id).filter(Boolean));
+        const toAdd    = data.vars.filter(v => !existing.has(v.name) && !ids.has(v.id));
         newVars        = [...(this._selected?.vars||[]), ...toAdd];
       }
       await this._saveVars(newVars);

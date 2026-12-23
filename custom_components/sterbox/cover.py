@@ -26,7 +26,8 @@ from .const import (
     VAR_ENTITY_TYPE, VAR_NAME, VAR_PRIORITY,
 )
 from .coordinator import SterboxCoordinator
-from .entity_base import build_device_info, var_unique_id
+from .entity_base import build_device_info
+from .var_ids import var_unique_id
 
 _LOGGER = logging.getLogger(__name__)
 

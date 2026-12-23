@@ -17,6 +17,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from .util import get_manifest_version
+from .var_ids import assign_ids
 from .write_queue import WRITE_EXPIRED, WRITE_OK, WRITE_SUPERSEDED, WRITE_UNCONFIRMED
 from .const import (
     CONF_FAILURE_THRESHOLD, CONF_GROUPS, CONF_HOST, CONF_INTERVAL_HIGH,
@@ -136,6 +137,7 @@ async def _save_lists(
 ) -> dict[str, Any]:
     """Zapisuje zmienne i grupy razem; przeładowuje tylko, gdy trzeba odtworzyć encje."""
     old_vars = config.get(CONF_VARS, [])
+    new_vars = assign_ids(new_vars, old_vars)
     # Przeładowanie tylko gdy zmieniło się coś poza priorytetem/grupą
     # (nowa/usunięta zmienna, obwód, typ, jednostka, ikona, krańcówki...)
     needs_reload = _structural(old_vars) != _structural(new_vars)

@@ -11,10 +11,12 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import CONF_HOST, CONF_NAME, CONF_VARS, DOMAIN, PLATFORMS, SIGNAL_LIVE_UPDATE
+from .const import CONF_HOST, CONF_NAME, CONF_VARS, DOMAIN, PLATFORMS, SIGNAL_LIVE_UPDATE, VAR_ID
 from .coordinator import SterboxConfigEntry, SterboxCoordinator
-from .entity_base import var_unique_id
 from .util import get_manifest_version
+from .var_ids import (
+    ids_complete, legacy_unique_id, migration_ids, var_platform, var_unique_id,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,8 +63,66 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """1 → 2 (integracja 1.2.0): stałe numery zmiennych i adres IP jako unique_id wpisu."""
+    if entry.version > 2:
+        return False
+    if entry.version == 1:
+        _ensure_var_ids(hass, entry)
+        _relink_legacy_entities(hass, entry)
+        updates: dict = {"version": 2}
+        host = str(_get_config(entry).get(CONF_HOST, "")).strip()
+        if host and entry.unique_id is None and not any(
+            other.unique_id == host for other in hass.config_entries.async_entries(DOMAIN)
+        ):
+            updates["unique_id"] = host
+        hass.config_entries.async_update_entry(entry, **updates)
+        _LOGGER.info("Sterbox [%s]: przejście na stałe numery zmiennych gotowe", entry.title)
+    return True
+
+
+@callback
+def _ensure_var_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Każda zmienna ma mieć własny numer, zanim powstaną encje."""
+    # Zmienne są w opcjach; w danych tylko tuż po dodaniu sterownika
+    source = "options" if CONF_VARS in entry.options else "data"
+    stored = getattr(entry, source)
+    variables = stored.get(CONF_VARS, [])
+    if ids_complete(variables):
+        return
+    seen: set = set()
+    unique = []
+    for var in variables:  # powtórzony numer zostaje tylko przy pierwszej zmiennej
+        var_id = var.get(VAR_ID)
+        unique.append({**var, VAR_ID: None} if var_id in seen else var)
+        seen.add(var_id)
+    hass.config_entries.async_update_entry(
+        entry, **{source: {**stored, CONF_VARS: migration_ids(entry.entry_id, unique)}})
+
+
+@callback
+def _relink_legacy_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """
+    Przepina encje z unique_id sprzed 1.2.0 na nowe. entity_id, nazwa, obszar i historia
+    zostają. Wołane przy każdym starcie: przerwane przejście dokończy się samo.
+    """
+    registry = er.async_get(hass)
+    for var in _get_config(entry).get(CONF_VARS, []):
+        platform = var_platform(var)
+        if platform is None:
+            continue
+        old = registry.async_get_entity_id(
+            platform, DOMAIN, legacy_unique_id(entry.entry_id, var))
+        new_unique_id = var_unique_id(entry.entry_id, var)
+        if old and not registry.async_get_entity_id(platform, DOMAIN, new_unique_id):
+            registry.async_update_entity(old, new_unique_id=new_unique_id)
+            _LOGGER.info("Sterbox: %s ma teraz stały identyfikator", old)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: SterboxConfigEntry) -> bool:
     """Setup pojedynczej instancji Sterboxa."""
+    _ensure_var_ids(hass, entry)
+    _relink_legacy_entities(hass, entry)
     config = _get_config(entry)
 
     coordinator = SterboxCoordinator(hass, entry)
@@ -108,10 +168,13 @@ def _async_remove_stale_entities(
     """Usuwa z rejestru encje, których zmienne nie istnieją już w konfiguracji."""
     if CONF_VARS not in config:
         return  # brak listy zmiennych w ogóle — nic nie ruszamy
-    expected = {var_unique_id(entry.entry_id, var) for var in config[CONF_VARS]}
+    # Platforma też się liczy: po zmianie typu (np. switch → przycisk) stara encja znika
+    expected = {
+        (var_platform(var), var_unique_id(entry.entry_id, var)) for var in config[CONF_VARS]
+    }
     registry = er.async_get(hass)
     for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if reg_entry.unique_id not in expected:
+        if (reg_entry.domain, reg_entry.unique_id) not in expected:
             _LOGGER.info("Sterbox: usuwam nieistniejącą encję %s", reg_entry.entity_id)
             registry.async_remove(reg_entry.entity_id)
 
