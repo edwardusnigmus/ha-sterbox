@@ -4,6 +4,15 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.1.12
+
+- **Czas ruchu rolety.** Bez sygnałów feedback HA pokazuje otwieranie lub zamykanie najwyżej przez podany czas (domyślnie 60 s). Wcześniej po zatrzymaniu przyciskiem na ścianie pokazywał ruch bez końca.
+- Ruch uruchomiony przyciskiem na ścianie jest widoczny po zejściu z krańcówki.
+- Otwieranie z pozycji zamkniętej jest pokazywane do końca, a nie tylko do zejścia z krańcówki dolnej.
+- Panel opisuje stan rolety słownie i pokazuje „◐ pośrodku, ostatnio w górę” zamiast ❓.
+
+Czas ruchu dotyczy tylko tego, co pokazuje HA. Integracja nie zatrzymuje po nim rolety. Zapisanych rolet nie trzeba zmieniać.
+
 ## Co nowego w 1.1.9
 
 - **Poprawka: druga karta panelu nie kasuje zmiennych.** Zapis zrobiony ze starej listy jest odrzucany, panel wczytuje aktualną listę, a wypełniony formularz zostaje do ponownego zapisu. Dotyczy zmiennych, grup i importu.
@@ -162,7 +171,16 @@ Roleta obsługuje cztery opcjonalne sygnały zwrotne z PLC:
 | Feedback otwierania | `@gcd` | Animacja ⬆ Otwieranie... podczas ruchu |
 | Feedback zamykania | `@gcd` | Animacja ⬇ Zamykanie... podczas ruchu |
 
-Bez feedbacku — stan lokalny (kliknięcie przycisku). Z feedbackiem — stan w czasie rzeczywistym z PLC.
+Z feedbackiem ruch jest pokazywany w czasie rzeczywistym z PLC. Bez niego integracja ustala go sama:
+
+| Sytuacja | Stan w HA |
+|----------|-----------|
+| Polecenie góra lub dół z HA | otwieranie / zamykanie |
+| Zejście z krańcówki dolnej / górnej | otwieranie / zamykanie, także z przycisku na ścianie |
+| Dojazd do krańcówki | otwarta / zamknięta |
+| Minął **czas ruchu**, obie krańcówki 0 | otwarta, w panelu „◐ pośrodku” |
+
+Czas ruchu: pełny przejazd plus kilka sekund, od 1 do 600, domyślnie 60. Po jego upływie nic nie jest wysyłane do rolety.
 
 Wartość wysyłana dla góry, dołu i stopu:
 

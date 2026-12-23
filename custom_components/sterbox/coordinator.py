@@ -141,6 +141,8 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._cycle_reads: list[tuple[dict, str, bool]] = []
         # Zmienne bez poprawnej wartości: {"gcd?ports17": "er"} (panel, diagnostyka)
         self.read_errors: dict[str, str] = {}
+        # Ruch rolet ustalony przez encje: {"Roleta": {"moving": "up"|"down"|None, "last": ...}}
+        self.cover_motion: dict[str, dict[str, str | None]] = {}
         self._rest_delay       = config.get(CONF_REST_DELAY, DEFAULT_REST_DELAY)
         self._reauth_interval  = int(config.get(CONF_REAUTH_INTERVAL, DEFAULT_REAUTH_INTERVAL))
         self._reauth_task: asyncio.Task | None = None
@@ -587,6 +589,17 @@ class SterboxCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return combined
 
     # ── Zapis jednorazowy ─────────────────────────────────────────────────────
+
+    def set_cover_motion(self, name: str, moving: str | None, last: str | None) -> None:
+        """Ruch rolety dla panelu — liczony raz, w encji."""
+        motion = {"moving": moving, "last": last}
+        if self.cover_motion.get(name) != motion:
+            self.cover_motion[name] = motion
+            async_dispatcher_send(self.hass, SIGNAL_LIVE_UPDATE, self.config_entry.entry_id)
+
+    def poll_interval(self, priority: str) -> int:
+        """Co ile sekund odczytywane są zmienne o danym priorytecie."""
+        return self._intervals.get(priority, self._intervals[PRIORITY_HIGH])
 
     @property
     def auth_stats(self) -> dict:

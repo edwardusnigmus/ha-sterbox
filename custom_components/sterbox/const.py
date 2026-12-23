@@ -41,6 +41,8 @@ VAR_COVER_FB_DN        = "fb_dn"   # feedback zamykania @gcd
 VAR_COVER_VAL_UP   = "val_up"    # wartość wysyłana przy góra (0/1/2)
 VAR_COVER_VAL_DOWN = "val_down"  # wartość wysyłana przy dół (0/1/2)
 VAR_COVER_VAL_STOP = "val_stop"  # wartość wysyłana przy stop (0/1/2)
+VAR_COVER_TRAVEL_TIME = "travel_time"  # najdłuższy czas pokazywania ruchu (s)
+DEFAULT_TRAVEL_TIME   = 60
 
 # Typy obwodów
 CIRCUIT_GCA = "gca"

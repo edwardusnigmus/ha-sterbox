@@ -73,6 +73,14 @@ def _get_read_errors(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
     return dict(coordinator.read_errors)
 
 
+def _get_cover_motion(hass: HomeAssistant, entry_id: str) -> dict[str, dict]:
+    """Kierunek ruchu rolet, tak jak pokazują go encje."""
+    coordinator = _coordinator(hass, entry_id)
+    if coordinator is None or not coordinator.last_update_success:
+        return {}
+    return dict(coordinator.cover_motion)
+
+
 def _get_current_data(hass: HomeAssistant, entry_id: str) -> dict:
     coordinator = _coordinator(hass, entry_id)
     if coordinator is None or coordinator.data is None:
@@ -176,6 +184,7 @@ async def ws_get_instances(
             "rev":               _list_rev(config),
             "current_data":      _get_current_data(hass, entry.entry_id),
             "read_errors":       _get_read_errors(hass, entry.entry_id),
+            "cover_motion":      _get_cover_motion(hass, entry.entry_id),
             "auth_stats":        _get_auth_stats(hass, entry.entry_id),
             "version":           get_manifest_version(),
         })
@@ -379,6 +388,7 @@ def _live_payload(hass: HomeAssistant, entry_id: str) -> dict:
         "online":       _get_online_status(hass, entry_id),
         "current_data": _get_current_data(hass, entry_id),
         "read_errors":  _get_read_errors(hass, entry_id),
+        "cover_motion": _get_cover_motion(hass, entry_id),
         "auth_stats":   _get_auth_stats(hass, entry_id),
     }
 

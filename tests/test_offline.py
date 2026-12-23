@@ -103,7 +103,7 @@ async def test_polecenie_podczas_awarii_konczy_sie_bledem(hass, sim):
 
 async def test_ruch_skasowany_po_zaniku(hass, sim):
     await setup(hass, sim, [COVER, TEMP])
-    sim.values["r_kd"] = 0
+    sim.values.update(r_kd=0, r_ku=1)
     await wait(hass, ("open", "21.5"))
     await hass.services.async_call("cover", "close_cover", {"entity_id": ROLETA}, blocking=True)
     assert hass.states.get(ROLETA).state == "closing"
