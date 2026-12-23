@@ -23,11 +23,11 @@ async def wait(hass, entity_id, expected, timeout=10):
 async def test_stara_wartosc_znika_i_wraca(hass, sim, bad, reason):
     entry = await setup(hass, sim, [COVER, TEMP])
     assert state(hass, ROLETA) == "closed"
-    sim.values.update(r_kd=bad, r_ku=1)
+    sim.values.update(r_kd=bad)
     await wait(hass, ROLETA, "unknown")
     assert entry.runtime_data.read_errors == {"gcd?r_kd": reason}
     assert state(hass, CZUJNIK) == "21.5"  # reszta działa
-    sim.values["r_kd"] = 0
+    sim.values.update(r_kd=0, r_ku=1)
     await wait(hass, ROLETA, "open")
     assert entry.runtime_data.read_errors == {}
 
@@ -42,6 +42,13 @@ async def test_pojedyncze_er_niewidoczne(hass, sim):
     for _ in range(30):
         assert state(hass, ROLETA) == "closed"
         await asyncio.sleep(0.1)
+
+
+async def test_blad_dolnej_krancowki_przy_gornej(hass, sim):
+    """Górna krańcówka wystarcza, żeby wiedzieć, że roleta nie jest zamknięta."""
+    await setup(hass, sim, [COVER, TEMP])
+    sim.values.update(r_kd="er", r_ku=1)
+    await wait(hass, ROLETA, "open")
 
 
 async def test_czujnik_niedostepny(hass, sim):

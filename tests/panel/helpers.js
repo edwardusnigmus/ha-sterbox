@@ -20,7 +20,7 @@ async function openPanel(vars, writeResult = { ok: true }) {
   const calls = [];
   const instance = {
     entry_id: "e", title: "S", name: "S", state: "loaded", online: true, host: "h",
-    vars, groups: [], rev: "r1", current_data: {}, read_errors: {}, auth_stats: {}, version: "0",
+    vars, groups: [], rev: "r1", cover_motion: {}, current_data: {}, read_errors: {}, auth_stats: {}, version: "0",
   };
   const panel = window.document.createElement("sterbox-panel");
   window.document.body.append(panel);
@@ -44,7 +44,7 @@ async function openPanel(vars, writeResult = { ok: true }) {
   await tick();
   return {
     window, calls, instance, panel, root: panel.shadowRoot, tick,
-    live: data => live({ entry_id: "e", online: true, current_data: data, read_errors: {}, auth_stats: {}, rev: instance.rev }),
+    live: data => live({ entry_id: "e", online: true, current_data: data, read_errors: {}, cover_motion: instance.cover_motion, auth_stats: {}, rev: instance.rev }),
     writes: () => calls.filter(c => c.type === "sterbox/write_value").map(c => [c.query, c.value]),
   };
 }

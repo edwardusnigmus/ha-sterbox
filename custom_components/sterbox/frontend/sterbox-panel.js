@@ -286,6 +286,7 @@ class SterboxPanel extends HTMLElement {
       inst.online       = ev.online;
       inst.current_data = ev.current_data || {};
       inst.read_errors  = ev.read_errors  || {};
+      inst.cover_motion = ev.cover_motion || {};
       inst.auth_stats   = ev.auth_stats   || {};
     }
     if (this._loading) return;
@@ -457,7 +458,7 @@ class SterboxPanel extends HTMLElement {
                       unit:"", min:0, max:100, step:1, button_value:1,
                       device_class:"", state_class:"measurement",
                       // cover fields
-                      up:"", down:"", stop:"", state_up:"", state_dn:"", val_up:1, val_down:1, val_stop:1, cover_device_class:"blind", icon:"", fb_up:"", fb_dn:"", feedback_query:"", feedback_timeout:5, priority:"high", group:"", number_mode:"slider", entity_id_suffix:"", precision:2 };
+                      up:"", down:"", stop:"", state_up:"", state_dn:"", val_up:1, val_down:1, val_stop:1, cover_device_class:"blind", icon:"", fb_up:"", fb_dn:"", travel_time:60, feedback_query:"", feedback_timeout:5, priority:"high", group:"", number_mode:"slider", entity_id_suffix:"", precision:2 };
     this._editIdx = -1;
     this._render();
   }
@@ -511,8 +512,9 @@ class SterboxPanel extends HTMLElement {
         val_down:          numOr(v.val_down, 1),
         val_stop:          numOr(v.val_stop, 1),
         cover_device_class: v.cover_device_class || "blind",
-        fb_up:             v.fb_up  || "",
-        fb_dn:             v.fb_dn  || "",
+        fb_up:             v.fb_up?.trim() || "",
+        fb_dn:             v.fb_dn?.trim() || "",
+        travel_time:       Math.min(600, Math.max(1, Math.round(numOr(v.travel_time, 60)))),
         priority:          _priority,
         group:             _group,
       };
@@ -1020,12 +1022,20 @@ tr:hover .acts{opacity:1}
     if (et === "cover") {
       const upKey = `${v.name}_state_up`;
       const dnKey = `${v.name}_state_dn`;
-      const isOpen   = data[upKey] ? !!parseInt(data[upKey]) : null;
-      const isClosed = data[dnKey] ? !!parseInt(data[dnKey]) : null;
-      const movingUp = v.fb_up && !!parseInt(data[`${v.name}_fb_up`] ?? 0);
-      const movingDn = v.fb_dn && !!parseInt(data[`${v.name}_fb_dn`] ?? 0);
-      const stateIcon = movingUp ? "⬆" : movingDn ? "⬇" : isOpen ? "🔓" : isClosed ? "🔒" : "❓";
-      return `<span style="font-size:12px">${stateIcon}</span>
+      const limit    = key => data[key] === undefined || data[key] === null ? null : !!parseInt(data[key]);
+      const isOpen   = limit(upKey);
+      const isClosed = limit(dnKey);
+      const motion   = this._selected?.cover_motion?.[v.name] || {};
+      const last     = { up: ", ostatnio w górę", down: ", ostatnio w dół" }[motion.last] || "";
+      const [stateIcon, stateText] =
+          motion.moving === "up"   ? ["⬆", "otwieranie"]
+        : motion.moving === "down" ? ["⬇", "zamykanie"]
+        : isOpen                   ? ["🔓", "otwarta"]
+        : isClosed                 ? ["🔒", "zamknięta"]
+        : isOpen === false && isClosed === false ? ["◐", `pośrodku${last}`]
+        : isClosed === false       ? ["🔓", `niezamknięta${last}`]
+        :                            ["❓", "stan nieznany"];
+      return `<span style="font-size:12px" title="${stateText}">${stateIcon} <span style="font-size:11px;color:var(--secondary-text-color)">${stateText}</span></span>
         <button class="ib" data-write-cir="scd" data-write-q="${v.up}" data-write-v="${v.val_up??1}" title="Góra">▲</button>
         ${v.stop?`<button class="ib" data-write-cir="scd" data-write-q="${v.stop}" data-write-v="${v.val_stop??1}" title="Stop">■</button>`:""}
         <button class="ib" data-write-cir="scd" data-write-q="${v.down}" data-write-v="${v.val_down??1}" title="Dół">▼</button>`;
@@ -1219,8 +1229,13 @@ Np. 30 cykli × 2 s = 60 s.">?</span></label>
                 ["Krańcówka dół","@gcd","Ikona 🔒 gdy na dole"],
                 ["Feedback otwierania","@gcd","Animacja ⬆ podczas ruchu w górę"],
                 ["Feedback zamykania","@gcd","Animacja ⬇ podczas ruchu w dół"],
+                ["Czas ruchu","sekundy","Jak długo pokazywać ruch bez sygnału z PLC"],
               ].map(([f,t,e])=>`<tr><td style="padding:4px 8px">${f}</td><td style="padding:4px 8px"><code>${t}</code></td><td style="padding:4px 8px;color:var(--secondary-text-color)">${e}</td></tr>`).join("")}
             </table><br>
+            <b>Czas ruchu</b> — potrzebny, gdy nie ma kompletu sygnałów feedback. Wpisz pełny przejazd plus kilka sekund (domyślnie 60).
+            Dojazd do krańcówki kończy ruch od razu. Gdy czas minie bez krańcówki, HA pokazuje „otwarta”, a panel ◐ pośrodku z ostatnim kierunkiem.
+            Integracja niczego wtedy nie wysyła, więc roleta się od tego nie zatrzymuje.<br>
+            Zejście z krańcówki też zdradza kierunek, więc ruch z przycisku na ścianie jest widoczny. Zatrzymanie na ścianie w połowie HA zauważy dopiero po upływie czasu.<br><br>
             Bez krańcówek: stan nieznany (❓), przyciski zawsze aktywne (<i>assumed_state</i>).<br>
             Feedback bez krańcówek: animacja działa, ale stan końcowy nieznany.
           </div>
@@ -1508,6 +1523,13 @@ Fallback: stan lokalny po kliknięciu ▲.">?</span></label>
 HA pokazuje animację zamykania.
 Fallback: stan lokalny po kliknięciu ▼.">?</span></label>
           <input type="text" id="f-fbd" value="${v.fb_dn||""}" placeholder="np. ro1dn_fb (opcjonalne)">
+        </div>
+        <div class="field" id="f-tt-box" style="${v.fb_up && v.fb_dn ? "display:none" : ""}"><label>Czas ruchu (s) <span class="tip" data-tip="Jak długo HA pokazuje otwieranie lub zamykanie,
+gdy nie odezwie się żadna krańcówka.
+Wpisz pełny przejazd plus kilka sekund.
+Po tym czasie nic nie jest wysyłane do rolety.">?</span></label>
+          <input type="number" id="f-tt" min="1" max="600" step="1" value="${v.travel_time ?? 60}" placeholder="60">
+          <span class="hint">Tylko dla stanu w HA — nie zatrzymuje rolety</span>
         </div>
         ` : `
 
@@ -1883,8 +1905,14 @@ ${inUse} zmiennych trafi do "Bez grupy".`
 
     // Cover fields
     $("f-cdc")?.addEventListener("change",  e => this._editVar.cover_device_class = e.target.value);
-    $("f-fbu")?.addEventListener("input",   e => this._editVar.fb_up              = e.target.value);
-    $("f-fbd")?.addEventListener("input",   e => this._editVar.fb_dn              = e.target.value);
+    // Czas ruchu jest potrzebny tylko bez kompletu sygnałów ruchu
+    const toggleTravelTime = () => {
+      const box = $("f-tt-box");
+      if (box) box.style.display = this._editVar.fb_up?.trim() && this._editVar.fb_dn?.trim() ? "none" : "";
+    };
+    $("f-fbu")?.addEventListener("input",   e => { this._editVar.fb_up = e.target.value; toggleTravelTime(); });
+    $("f-fbd")?.addEventListener("input",   e => { this._editVar.fb_dn = e.target.value; toggleTravelTime(); });
+    $("f-tt")?.addEventListener("input",    e => this._editVar.travel_time = e.target.value);
     $("f-cup")?.addEventListener("input",   e => this._editVar.up       = e.target.value);
     $("f-cdn")?.addEventListener("input",   e => this._editVar.down     = e.target.value);
     $("f-cstp")?.addEventListener("input",  e => this._editVar.stop     = e.target.value);
