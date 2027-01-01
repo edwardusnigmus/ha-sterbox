@@ -43,6 +43,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         StaticPathConfig(PANEL_URL, FRONTEND_DIR, cache_headers=False)
     ])
 
+    # Odczyt manifestu poza pętlą zdarzeń; wynik zostaje w pamięci dla reszty integracji
+    version = await hass.async_add_executor_job(get_manifest_version)
+
     # Rejestruj panel boczny
     await panel_custom.async_register_panel(
         hass,
@@ -50,7 +53,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         frontend_url_path=DOMAIN,
         sidebar_title="Sterbox",
         sidebar_icon="mdi:chip",
-        module_url=f"{PANEL_URL}/{PANEL_FILE}?v={get_manifest_version()}",
+        module_url=f"{PANEL_URL}/{PANEL_FILE}?v={version}",
         embed_iframe=False,
         require_admin=True,
     )
