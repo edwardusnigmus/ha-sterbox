@@ -4,6 +4,10 @@
 [![GitHub release](https://img.shields.io/github/release/edwardusnigmus/ha-sterbox.svg)](https://github.com/edwardusnigmus/ha-sterbox/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-2025.8+-blue.svg)](https://www.home-assistant.io)
 
+## Co nowego w 1.2.1
+
+- **Poprawka: ostrzeżenie „Detected blocking call to open” w logu.** Wersja integracji jest odczytywana z pliku poza główną pętlą Home Assistant. Działanie encji i sterowników się nie zmienia.
+
 ## Co nowego w 1.2.0
 
 **Przed aktualizacją zrób kopię zapasową Home Assistant.** Powrót do 1.1.x wymaga jej przywrócenia: starsza wersja nie uruchomi sterowników zapisanych przez 1.2.0.
